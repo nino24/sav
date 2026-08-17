@@ -1,0 +1,15 @@
+node_modules/
+
+# Secrets et configuration locale
+.env
+
+# Donnees d'exploitation : journal d'audit, config a chaud, exports clients.
+# Ces fichiers contiennent des donnees personnelles, ils ne partent jamais
+# dans le depot.
+data/*
+!data/.gitkeep
+!data/orders.example.csv
+
+# Profil navigateur du runner Playwright (contient la session Whatnot)
+agent/profile/
+agent/selectors.json

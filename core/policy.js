@@ -1,0 +1,155 @@
+/**
+ * Decision : que fait-on de cette conversation ?
+ *
+ * Fonction pure. Aucune I/O, aucune horloge implicite : les memes entrees
+ * donnent toujours la meme sortie, ce qui rend la politique testable et
+ * l'audit rejouable.
+ *
+ * Sortie : { action, reasons, reply, ... } ou action vaut
+ *  - 'auto_send' : la reponse peut partir seule
+ *  - 'draft'     : brouillon a valider par un salarie
+ *  - 'escalate'  : file prioritaire, jamais d'envoi automatique
+ */
+
+import { ROUTE, getIntent, missingContext } from './intents.js';
+import { evaluate } from './guardrails.js';
+import { renderAutoReply } from './templates.js';
+
+export const ACTION = {
+  AUTO_SEND: 'auto_send',
+  DRAFT: 'draft',
+  ESCALATE: 'escalate',
+};
+
+/**
+ * @param {object} params
+ * @param {object} params.classification sortie normalisee du classifieur
+ * @param {object} params.thread         etat de la conversation
+ * @param {object} params.order          contexte commande (peut etre vide)
+ * @param {object} params.counters       compteurs de quota
+ * @param {object} params.config         configuration effective
+ * @param {number} params.nowMs          horodatage injecte
+ */
+export function decide({ classification, thread, order = {}, counters = {}, config, nowMs }) {
+  const intentMeta = getIntent(classification.intent);
+  const ctx = {
+    classification,
+    thread: withThreadDefaults(thread),
+    order,
+    counters: { autoSentThisHour: 0, ...counters },
+    config,
+    nowMs,
+  };
+
+  const blocks = evaluate(ctx);
+  const escalating = blocks.filter((b) => b.severity === 'escalate');
+
+  // Escalade : un seul motif suffit, et il prime sur tout le reste.
+  if (escalating.length > 0 || intentMeta.route === ROUTE.ESCALATE) {
+    return {
+      action: ACTION.ESCALATE,
+      intent: classification.intent,
+      intentLabel: intentMeta.label,
+      reasons: escalating.length
+        ? escalating.map((b) => b.reason)
+        : [`L'intention « ${intentMeta.label} » est toujours escaladee`],
+      blockedBy: blocks.map((b) => b.id),
+      reply: null,
+      draft: classification.draftReply || null,
+      missingInformation: dedupe([
+        ...classification.missingInformation,
+        ...missingContext(classification.intent, order).map(contextLabel),
+      ]),
+      priority: 'high',
+    };
+  }
+
+  // Brouillon : au moins un garde-fou bloque l'envoi automatique.
+  if (blocks.length > 0) {
+    return {
+      action: ACTION.DRAFT,
+      intent: classification.intent,
+      intentLabel: intentMeta.label,
+      reasons: blocks.map((b) => b.reason),
+      blockedBy: blocks.map((b) => b.id),
+      reply: null,
+      draft: classification.draftReply || null,
+      missingInformation: dedupe([
+        ...classification.missingInformation,
+        ...missingContext(classification.intent, order).map(contextLabel),
+      ]),
+      priority: priorityFrom(classification),
+    };
+  }
+
+  // Envoi automatique : le gabarit doit se rendre completement.
+  try {
+    const { text, language } = renderAutoReply({
+      intent: classification.intent,
+      language: classification.language,
+      thread: ctx.thread,
+      order,
+      config,
+    });
+    return {
+      action: ACTION.AUTO_SEND,
+      intent: classification.intent,
+      intentLabel: intentMeta.label,
+      reasons: [],
+      blockedBy: [],
+      reply: { text, language, source: 'template' },
+      draft: null,
+      missingInformation: [],
+      priority: 'normal',
+    };
+  } catch (err) {
+    // Un gabarit qui ne se rend pas est un manque de contexte, pas une panne :
+    // la conversation part en relecture avec le motif exact.
+    return {
+      action: ACTION.DRAFT,
+      intent: classification.intent,
+      intentLabel: intentMeta.label,
+      reasons: [`Reponse automatique impossible : ${err.message}`],
+      blockedBy: ['template_render_failed'],
+      reply: null,
+      draft: classification.draftReply || null,
+      missingInformation: dedupe([...classification.missingInformation, err.message]),
+      priority: priorityFrom(classification),
+    };
+  }
+}
+
+function withThreadDefaults(thread = {}) {
+  return {
+    customerName: '',
+    lastCustomerMessage: '',
+    messages: [],
+    unansweredCustomerMessages: 1,
+    autoRepliesSent: 0,
+    humanRepliedAfterLastAuto: false,
+    escalated: false,
+    ...thread,
+  };
+}
+
+function priorityFrom(classification) {
+  if (classification.urgency >= 3 || classification.sentiment <= -2) return 'high';
+  if (classification.urgency === 2 || classification.sentiment <= -1) return 'normal';
+  return 'low';
+}
+
+const CONTEXT_LABELS = {
+  carrier: 'transporteur',
+  trackingNumber: 'numero de suivi',
+  trackingUrl: 'lien de suivi',
+  shipByDate: "date limite d'expedition",
+  nextShowLabel: 'date du prochain live',
+};
+
+function contextLabel(field) {
+  return CONTEXT_LABELS[field] || field;
+}
+
+function dedupe(list) {
+  return [...new Set(list.filter((x) => x && String(x).trim() !== ''))];
+}

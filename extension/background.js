@@ -1,0 +1,87 @@
+/**
+ * Service worker : unique point de sortie reseau de l'extension.
+ *
+ * Le content script ne parle jamais directement au relais. Deux raisons :
+ *  - le jeton d'acces reste hors de la page whatnot.com (un script tiers injecte
+ *    dans la page ne peut pas le lire) ;
+ *  - les requetes partent de l'origine chrome-extension://, la seule que le
+ *    relais accepte en CORS.
+ */
+
+const DEFAULT_SETTINGS = {
+  relayUrl: 'http://127.0.0.1:8787',
+  token: '',
+  autoTriage: true,
+  selectors: {},
+  outgoingSignature: null,
+};
+
+async function getSettings() {
+  const stored = await chrome.storage.sync.get(DEFAULT_SETTINGS);
+  return { ...DEFAULT_SETTINGS, ...stored };
+}
+
+async function setSettings(patch) {
+  await chrome.storage.sync.set(patch);
+  return getSettings();
+}
+
+/**
+ * Appel HTTP au relais local.
+ * @param {string} path
+ * @param {{method?: string, body?: object}} options
+ */
+async function relay(path, { method = 'GET', body } = {}) {
+  const settings = await getSettings();
+  if (!settings.token) {
+    return { ok: false, error: 'Jeton absent : renseignez-le dans les options de l\'extension' };
+  }
+  const url = `${settings.relayUrl.replace(/\/+$/, '')}${path}`;
+  try {
+    const response = await fetch(url, {
+      method,
+      headers: {
+        'content-type': 'application/json',
+        'x-sav-token': settings.token,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      // Le relais est local : pas de cache, pas de cookies.
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!response.ok) {
+      return { ok: false, error: data.message || `HTTP ${response.status}`, status: response.status };
+    }
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+const HANDLERS = {
+  getSettings: () => getSettings().then((data) => ({ ok: true, data })),
+  setSettings: (payload) => setSettings(payload).then((data) => ({ ok: true, data })),
+  health: () => relay('/health'),
+  getConfig: () => relay('/v1/config'),
+  setConfig: (payload) => relay('/v1/config', { method: 'POST', body: payload }),
+  triage: (payload) => relay('/v1/triage', { method: 'POST', body: payload }),
+  outcome: (payload) => relay('/v1/outcome', { method: 'POST', body: payload }),
+  stats: () => relay('/v1/stats'),
+  audit: () => relay('/v1/audit?limit=50'),
+};
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const handler = HANDLERS[message?.action];
+  if (!handler) {
+    sendResponse({ ok: false, error: `Action inconnue : ${message?.action}` });
+    return false;
+  }
+  Promise.resolve(handler(message.payload))
+    .then(sendResponse)
+    .catch((err) => sendResponse({ ok: false, error: err.message }));
+  return true; // reponse asynchrone
+});
+
+chrome.action?.onClicked?.addListener(() => chrome.runtime.openOptionsPage());

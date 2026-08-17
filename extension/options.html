@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>SAV Whatnot — options</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        max-width: 680px;
+        margin: 32px auto;
+        padding: 0 20px 48px;
+      }
+      h1 { font-size: 20px; margin-bottom: 4px; }
+      h2 { font-size: 15px; margin-top: 28px; }
+      p.hint { color: #5b6172; margin-top: 0; }
+      label { display: block; margin: 14px 0 4px; font-weight: 600; }
+      input[type='text'], input[type='password'] {
+        width: 100%;
+        padding: 8px;
+        border: 1px solid #d8dbe2;
+        border-radius: 8px;
+        font: inherit;
+        box-sizing: border-box;
+      }
+      .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+      .row label { margin: 0; font-weight: 400; }
+      button {
+        margin-top: 18px;
+        padding: 9px 16px;
+        border: 0;
+        border-radius: 8px;
+        background: #16181d;
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
+      }
+      #status { margin-left: 10px; font-size: 13px; }
+      .ok { color: #15803d; }
+      .ko { color: #b91c1c; }
+      table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+      th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #e6e8ee; }
+      th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #5b6172; }
+      code { background: rgba(127, 127, 127, 0.15); padding: 1px 5px; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <h1>Assistant SAV Whatnot</h1>
+    <p class="hint">
+      L'extension ne parle qu'au relais local qui tourne sur ce poste. La cle API Anthropic reste
+      dans le relais et n'entre jamais dans le navigateur.
+    </p>
+
+    <h2>Connexion au relais</h2>
+    <label for="relayUrl">Adresse du relais</label>
+    <input id="relayUrl" type="text" placeholder="http://127.0.0.1:8787" />
+
+    <label for="token">Jeton d'acces</label>
+    <input id="token" type="password" placeholder="affiche au demarrage du relais" />
+
+    <div class="row">
+      <input id="autoTriage" type="checkbox" />
+      <label for="autoTriage">
+        Analyser automatiquement chaque nouveau message client (sinon, bouton manuel)
+      </label>
+    </div>
+
+    <button id="save">Enregistrer</button>
+    <button id="test" style="background: #475569">Tester la connexion</button>
+    <span id="status"></span>
+
+    <h2>Etat de la configuration du relais</h2>
+    <table id="configTable">
+      <thead>
+        <tr><th>Reglage</th><th>Valeur</th></tr>
+      </thead>
+      <tbody><tr><td colspan="2">Non charge.</td></tr></tbody>
+    </table>
+    <p class="hint">
+      Ces valeurs se modifient dans <code>data/config.json</code> cote relais, ou depuis le panneau
+      pour le coupe-circuit. La liste blanche des intentions envoyables automatiquement est bornee
+      par la taxonomie : une intention marquee « relecture » ne peut pas y etre ajoutee.
+    </p>
+
+    <h2>Statistiques</h2>
+    <table id="statsTable">
+      <thead>
+        <tr><th>Indicateur</th><th>Valeur</th></tr>
+      </thead>
+      <tbody><tr><td colspan="2">Non charge.</td></tr></tbody>
+    </table>
+
+    <script src="options.js"></script>
+  </body>
+</html>

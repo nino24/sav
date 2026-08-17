@@ -1,0 +1,20 @@
+{
+  "_lisez_moi": [
+    "Copiez ce fichier en agent/selectors.json puis remplacez chaque valeur.",
+    "Pour trouver un selecteur : ouvrez le dashboard Whatnot, clic droit sur",
+    "l'element > Inspecter, puis clic droit sur la ligne surlignee dans",
+    "l'inspecteur > Copy > Copy selector. Preferez un attribut data-testid ou",
+    "aria-label quand il en existe un : ils survivent aux refontes de style,",
+    "contrairement aux classes generees par le bundler.",
+    "",
+    "Les valeurs ci-dessous sont des EXEMPLES et ne fonctionneront pas telles",
+    "quelles : l'interface Whatnot n'expose pas de selecteurs stables publics."
+  ],
+
+  "threadListItem": "[data-testid='conversation-list'] [role='listitem']",
+  "messageRow": "[data-testid='message-list'] > div",
+  "outgoingMessage": "[data-testid='message-outgoing']",
+  "customerName": "[data-testid='conversation-header'] h2",
+  "composer": "textarea[placeholder]",
+  "sendButton": "button[aria-label='Envoyer']"
+}

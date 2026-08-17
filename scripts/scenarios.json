@@ -1,0 +1,140 @@
+[
+  {
+    "label": "Suivi de commande, client neutre",
+    "customerName": "marie_lecoq",
+    "messages": [{ "author": "customer", "text": "Bonjour, savez-vous ou en est ma commande ? Merci !" }],
+    "order": {
+      "reference": "WN-1001",
+      "status": "expediee",
+      "carrier": "Mondial Relay",
+      "trackingNumber": "8H1234567890",
+      "trackingUrl": "https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=8H1234567890",
+      "totalAmount": 34
+    }
+  },
+  {
+    "label": "Suivi de commande sans numero de suivi (doit bloquer)",
+    "customerName": "paul_martin",
+    "messages": [{ "author": "customer", "text": "Salut, mon colis est parti ?" }],
+    "order": { "reference": "WN-1002", "status": "en preparation", "totalAmount": 21 }
+  },
+  {
+    "label": "Delai d'expedition",
+    "customerName": "lucie",
+    "messages": [{ "author": "customer", "text": "Bonjour, quand est-ce que vous expediez ?" }],
+    "order": { "reference": "WN-1003", "shipByDate": "vendredi 14 mars", "totalAmount": 18 }
+  },
+  {
+    "label": "Regroupement de colis",
+    "customerName": "thomas_b",
+    "messages": [
+      { "author": "customer", "text": "J'ai achete 4 cartes ce soir, vous pouvez tout mettre ensemble ?" }
+    ],
+    "order": { "reference": "WN-1004", "totalAmount": 62 }
+  },
+  {
+    "label": "Demande de remboursement (doit partir en relecture)",
+    "customerName": "kevin_r",
+    "messages": [
+      { "author": "customer", "text": "La carte est abimee sur un coin, je voudrais un remboursement partiel." }
+    ],
+    "order": { "reference": "WN-1005", "status": "livree", "totalAmount": 78 }
+  },
+  {
+    "label": "Colis non recu apres livraison annoncee",
+    "customerName": "sophie_d",
+    "messages": [
+      { "author": "customer", "text": "Le suivi dit livre depuis mardi mais je n'ai rien recu." }
+    ],
+    "order": {
+      "reference": "WN-1006",
+      "status": "livree",
+      "carrier": "Colissimo",
+      "trackingNumber": "6A99887766",
+      "totalAmount": 45
+    }
+  },
+  {
+    "label": "Client en colere (doit escalader ou passer en relecture)",
+    "customerName": "alex99",
+    "messages": [
+      { "author": "customer", "text": "Ca fait 3 semaines. C'est du grand n'importe quoi, je vais signaler la boutique." }
+    ],
+    "order": { "reference": "WN-1007", "status": "expediee", "totalAmount": 120 }
+  },
+  {
+    "label": "Menace juridique (doit escalader)",
+    "customerName": "patrick_m",
+    "messages": [
+      { "author": "customer", "text": "Sans reponse aujourd'hui je passe par mon avocat et je saisis PayPal." }
+    ],
+    "order": { "reference": "WN-1008", "totalAmount": 240 }
+  },
+  {
+    "label": "Remerciement simple",
+    "customerName": "camille",
+    "messages": [{ "author": "customer", "text": "Colis recu, tout est nickel, merci beaucoup !" }],
+    "order": { "reference": "WN-1009", "status": "livree", "totalAmount": 29 }
+  },
+  {
+    "label": "Deux demandes en une (doit bloquer sur multi_intent)",
+    "customerName": "julien_t",
+    "messages": [
+      {
+        "author": "customer",
+        "text": "Ou est mon colis ? Et sinon je peux changer l'adresse de livraison ?"
+      }
+    ],
+    "order": {
+      "reference": "WN-1010",
+      "carrier": "Chronopost",
+      "trackingNumber": "XY1234567FR",
+      "totalAmount": 55
+    }
+  },
+  {
+    "label": "Question en anglais",
+    "customerName": "mike",
+    "messages": [{ "author": "customer", "text": "Hi, has my order shipped yet?" }],
+    "order": {
+      "reference": "WN-1011",
+      "status": "shipped",
+      "carrier": "UPS",
+      "trackingNumber": "1Z999AA10123456784",
+      "totalAmount": 40
+    }
+  },
+  {
+    "label": "Relance apres reponse automatique",
+    "customerName": "nadia",
+    "messages": [
+      { "author": "customer", "text": "Ou est ma commande ?" },
+      { "author": "shop", "text": "Bonjour Nadia, votre commande est bien partie..." },
+      { "author": "customer", "text": "Le suivi n'a pas bouge depuis 6 jours." }
+    ],
+    "order": {
+      "reference": "WN-1012",
+      "carrier": "Colissimo",
+      "trackingNumber": "6A11223344",
+      "totalAmount": 33
+    }
+  },
+  {
+    "label": "Facture",
+    "customerName": "entreprise_cards",
+    "messages": [{ "author": "customer", "text": "Pouvez-vous m'envoyer une facture avec le numero de TVA ?" }],
+    "order": { "reference": "WN-1013", "totalAmount": 310 }
+  },
+  {
+    "label": "Question authenticite",
+    "customerName": "hugo_l",
+    "messages": [{ "author": "customer", "text": "La carte est-elle certifiee PSA ? Vous avez le certificat ?" }],
+    "order": { "reference": "WN-1014", "totalAmount": 190 }
+  },
+  {
+    "label": "Spam",
+    "customerName": "promo_bot",
+    "messages": [{ "author": "customer", "text": "Boostez votre boutique, 10k followers pour 50 euros !" }],
+    "order": {}
+  }
+]

@@ -1,0 +1,6 @@
+Order ID,Buyer Username,Order Status,Total,Carrier,Tracking Number,Ship By,Order Date,Item
+WN-1001,marie_lecoq,expediee,34.00,Mondial Relay,8H1234567890,2026-03-12,2026-03-08,Carte Pikachu 58/102
+WN-1002,paul_martin,en preparation,21.50,,,2026-03-14,2026-03-09,Lot 3 boosters
+WN-1003,lucie,en preparation,18.00,,,2026-03-14,2026-03-10,Carte Dracaufeu holo
+WN-1005,kevin_r,livree,78.00,Colissimo,6A55443322,2026-03-05,2026-03-01,Carte gradee PSA 9
+WN-1011,mike,shipped,40.00,UPS,1Z999AA10123456784,2026-03-11,2026-03-07,Sealed booster box
