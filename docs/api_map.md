@@ -13,7 +13,8 @@ Légende : **[réel]** = vu dans une réponse de l'API ; **[doc]** = lu dans la 
 | Les 13 outils du §6 du brief | Tous appelés sur `shoptonstock`, tous en HTTP 200. |
 | Webhooks | Lus dans la doc uniquement. Aucun abonnement créé, aucune livraison observée. |
 | Profondeur de l'historique | Non mesurée (il faudrait paginer toutes les commandes). Un rapport financier existant couvre 01/01/2026 → 25/11/2026. |
-| Règle « analytics coupées à minuit » du brief | **Non vérifiée.** Voir §3.2. |
+| Règle « analytics coupées à minuit » du brief | **Vérifiée et infirmée** sur le live du 28/11. Voir §3.2. |
+| `POST /reports` | Autorisé par Brice le 12/12. 3 rapports financiers générés pour ces vérifications. |
 
 ## 1. Généralités
 
@@ -90,7 +91,16 @@ Relevé sur le live du 10/12 (19:50 → 00:11 UTC, soit 20:50 → 01:11 heure de
 
 Constats :
 - `stream_minutes` = 260 correspond à toute la durée 19:50 → 00:11 UTC, donc au-delà de minuit heure de Paris (23:00 UTC). Sur ce live, la durée n'est ni à 0 ni coupée à minuit.
-- La coupure du **CA** à minuit annoncée dans le brief n'a **pas été contrôlée** : il faut comparer `sales` à la somme des commandes du live (1 041 commandes, soit 21 pages). À faire au jalon J1.
+- **Pas de coupure du CA à minuit [réel].** Contrôle sur le live du 28/11 (19:00 → 01:06 UTC, soit 20:00 → 02:06 heure de Paris), rapproché du rapport financier :
+
+  | | Analytics API | Rapport financier (ventes payantes du live) |
+  |---|---|---|
+  | CA | 17 706,68 | 17 706,68 (somme de `post_coupon_price`) |
+  | Commandes | 1 856 | 1 856 |
+  | Acheteurs | 493 | 493 pseudos |
+  | Gains estimés | 15 978,93 | 16 070,05 net des ventes − 91,12 de port des gives = 15 978,93 |
+
+  Les 706 commandes passées après minuit heure de Paris (6 330,70 €) sont bien dans `sales`. Sur ce live, `sales` = CA après coupon vendeur, hors port, hors gives, minuit inclus. Un seul live contrôlé : le recalcul par les commandes reste la règle, et l'écart avec `sales` devient un test automatique.
 - Pendant un live : `NOT_ENDED` avec métriques nulles **[doc]**. Aucun chiffre de spectateurs en direct.
 - Aucune série temporelle : uniquement des totaux par live.
 
@@ -248,6 +258,8 @@ Trois types générables par `POST /reports` (scope `write:reports`, **c'est un 
 | `commission_tax`, `processing_fee_tax` | 100 % mais **toujours 0.0** | |
 | `ledger_transaction_id` | 100 % | unique, bonne clé d'idempotence |
 
+**Date des écritures [réel]** : le rapport filtre sur la date d'écriture comptable (`transaction_completed_at_utc`), pas sur la date de commande. Les gives sont écrits à la seconde. Les ventes payantes d'un live sont écrites **en bloc, plus tard** : 2 minutes après la fin pour le live du 04/12, 10 à 26 heures après pour ceux du 29/11 et du 01/12, 2 jours pour celui du 27/11. Le live du 10/12 n'avait encore aucune vente écrite 37 heures après sa fin. Conséquences : le rapport ne sert pas au temps réel ; pour un live donné il faut demander une fenêtre large (au moins 3 jours après la fin) puis filtrer sur `livestream_id`.
+
 Frais réels recalculés sur ce live : commission = **4,51 %** de `post_coupon_price` ; traitement = 782,88 €, cohérent avec **2,42 % de `buyer_paid` + 0,25 € par commande payante**. Les taux du brief sont confirmés sur ce live.
 
 Autres types de mouvements possibles **[doc]** : `SHIPPING_CHARGE`, `CARRIER_ADJUSTMENT`, `ORDER_REFUND`, `ORDER_REFUND_SHIPPING_COSTS`, `APPEALED_ORDER_REFUND`, …
@@ -269,8 +281,8 @@ Autres types de mouvements possibles **[doc]** : `SHIPPING_CHARGE`, `CARRIER_ADJ
 | API en « Developer Preview » | GA depuis le 29/10/2026, mais évolue chaque semaine. |
 | Deux connexions MCP `whatnot-shop` et `whatnot-fullbox` | Une seule connexion ici, sur `shoptonstock`. |
 | `stream_minutes` = 0 tant que non consolidé | 260 sur un live terminé depuis 36 h. Le cas « 0 » n'a pas été observé ; garder le repli `ended_at − start_time`. |
-| Analytics coupées à minuit | Non vérifié. |
+| Analytics coupées à minuit | Infirmé sur le live du 28/11 : `sales` contient les ventes d'après minuit, à l'euro près. |
 | `request_a_shipping_label` avec le profil de dimensions par défaut | L'appel ne prend que `shipment_id`. Pas de profil par défaut dans l'API. |
 | Étiquette à chaque vente | Un envoi regroupe les achats d'un acheteur et grossit pendant le live. L'étiquette se demande par envoi, une fois le live terminé. |
-| Rapports absents du brief | `reports` donne les pseudos, les frais réels par commande et l'historique par période : c'est la meilleure source pour l'import et le contrôle à ±1 %. |
+| Rapports absents du brief | `reports` donne les pseudos, les frais réels par commande et l'historique par période : c'est la meilleure source pour l'import et le contrôle à ±1 %, avec un retard d'écriture de quelques minutes à plus de 2 jours. |
 | 2 requêtes/seconde | Confirmé par les en-têtes (la doc dit 10). |
