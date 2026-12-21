@@ -58,6 +58,8 @@ informations à récupérer et laisse le salarié décider.
                                    │               colis, suivis) │ sync │  2 requêtes / s  │
                                    │  links.json  (client↔cmd)    │ 5 min└──────────────────┘
                                    │  replies.json (vos réponses) │
+                                   │  history.jsonl (historique   │
+                                   │                 anonymisé)   │
                                    │  orders.csv  (export, option)│
                                    │  audit.jsonl (journal)       │
                                    │  config.json (seuils)        │
@@ -76,8 +78,8 @@ exactement la même politique, sans logique dupliquée.
 | `server/` | Relais local : HTTP, appel du modèle, client et catalogue API Whatnot, rapprochement client ↔ commande, journal. |
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
-| `scripts/` | Outil en ligne de commande pour calibrer les seuils. |
-| `test/` | 227 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `scripts/` | Outils en ligne de commande : calibrage des seuils, diagnostic de l'API, analyse de l'historique. |
+| `test/` | 258 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -267,7 +269,7 @@ suffit de déposer un export frais.
 3. Ouvrez les options de l'extension, collez le jeton, enregistrez, cliquez
    **Tester la connexion**
 
-### 5. Calibration de l'interface (5 clics, une seule fois)
+### 5. Calibration de l'interface (6 clics, une seule fois)
 
 L'extension devine l'interface Whatnot par heuristiques, ce qui marche souvent mais pas
 toujours. Ouvrez une conversation, cliquez **SAV** en haut à droite, puis
@@ -278,7 +280,9 @@ toujours. Ouvrez une conversation, cliquez **SAV** en haut à droite, puis
    messages de ceux du client — l'étape la plus importante) ;
 3. le champ de saisie ;
 4. le bouton d'envoi ;
-5. le nom du client.
+5. le nom du client ;
+6. une conversation dans la **liste** des conversations (sert uniquement à la collecte de
+   l'historique ; l'étape peut être passée).
 
 **Diagnostic** vous dit à tout moment ce qui est détecté et ce qui manque. Refaites la
 calibration si Whatnot change son interface — aucune réinstallation nécessaire.
@@ -430,6 +434,104 @@ Une réponse portant le même identifiant qu'une réponse fournie la remplace ;
 `data/replies.json`, un fichier lisible que vous pouvez aussi éditer ou sauvegarder à la
 main. Les statistiques indiquent quelles réponses servent le plus, et lesquelles sont
 souvent retouchées avant envoi — signe d'un texte à revoir.
+
+## Partir de vos vraies conversations : historique et typologie
+
+Avant de régler quoi que ce soit, l'outil peut relire ce que la boutique a réellement
+reçu et répondu ces 3 à 6 derniers mois. Il en tire trois choses : **la typologie des
+demandes** (quels types, en quelles proportions), **les réponses que vous envoyez déjà
+à l'identique**, et des **propositions de réponses enregistrées** rédigées avec vos
+propres mots.
+
+### 1. Collecter (dans le panneau, sur la messagerie Whatnot)
+
+Ouvrez une conversation, cliquez **SAV**, puis **Historique** en bas du panneau.
+L'écran d'accueil fait d'abord un essai sur la conversation ouverte — « 4 messages lus
+(2 du client, 2 de la boutique), dates reconnues sur 100 % ». S'il annonce zéro message
+de la boutique ou zéro du client, calibrez l'interface avant de continuer. Choisissez la
+période (3 ou 6 mois) et le volume, puis **Lancer la collecte**.
+
+Le collecteur fait ce que ferait un salarié qui relirait sa messagerie : il ouvre les
+conversations une à une, de la plus récente à la plus ancienne, remonte chaque fil
+jusqu'en haut, et transmet le texte au relais. Comptez deux à trois secondes par
+conversation, onglet au premier plan.
+
+- **Lecture seule.** Rien n'est écrit ni envoyé ; le collecteur n'utilise pas le champ
+  de saisie. Pendant la collecte, l'analyse et l'envoi automatiques sont suspendus, et
+  tout envoi est refusé.
+- **Il s'arrête seul** quand cinq conversations d'affilée sont plus anciennes que la
+  période demandée, à la fin de la liste, ou au volume choisi. **Arrêter** fonctionne à
+  tout moment.
+- **Il reprend où il s'est arrêté.** Une conversation déjà lue et sans nouveau message
+  est sautée : la collecte peut se faire en plusieurs fois.
+- **Effet de bord :** une conversation ouverte passe en « lue » dans Whatnot, comme si
+  un salarié l'avait ouverte. Lancez donc la collecte une fois la messagerie du jour
+  traitée.
+
+À moins de 50 demandes par jour, six mois représentent jusqu'à quelques milliers de
+conversations. Quelques centaines suffisent pour une typologie fiable ; le reste affine
+les pourcentages.
+
+### 2. Aucune donnée client dans le fichier
+
+L'historique est écrit dans `data/history.jsonl`, sur le poste, hors du dépôt. Avant
+écriture, le relais retire de chaque message : le pseudo du client et ses morceaux (avec
+ou sans accents), le prénom après une salutation, les adresses e-mail, numéros de
+téléphone et moyens de paiement, les adresses postales, les « je m'appelle … » et la
+signature en fin de message. Une conversation est désignée par une empreinte, jamais
+par un pseudo.
+
+```
+Bonjour [PRENOM],
+Votre colis 8J00000000017 est parti.
+c est [CLIENT], mon mail [EMAIL_MASQUE] — livraison au [ADRESSE_MASQUEE], [VILLE_MASQUEE]
+```
+
+Limite : un nom écrit en toutes lettres au milieu d'une phrase, sans rien qui
+l'annonce, ne se reconnaît pas de façon fiable. Ne partagez pas ce fichier ; supprimez-le
+une fois la typologie établie si vous ne comptez pas relancer l'analyse.
+
+### 3. Analyser
+
+Dans les options de l'extension, rubrique **Historique et typologie**, cliquez
+**Analyser** — ou, en ligne de commande :
+
+```bash
+npm run history:analyze                  # 6 derniers mois
+npm run history:analyze -- --months 3    # 3 derniers mois
+npm run history:analyze -- --no-llm      # sans modèle : réponses récurrentes seules
+npm run history:analyze -- --min 5       # « récurrente » à partir de 5 envois (3 par défaut)
+```
+
+L'analyse :
+
+1. découpe chaque conversation en échanges « demande du client → réponse de la
+   boutique » ;
+2. regroupe les réponses quasi identiques, prénom, numéros et liens mis à part — ce
+   comptage se fait sans modèle ;
+3. fait classer les demandes par le modèle dans la taxonomie, les demandes identiques
+   une seule fois ; ce qui n'entre dans aucun type reçoit un libellé, et un libellé qui
+   revient au moins trois fois est signalé comme **type manquant** ;
+4. fait transformer chaque réponse récurrente en gabarit : vos mots, avec
+   `{{greeting}}`, `{{trackingNumber}}`, `{{sellerName}}`… à la place de ce qui change.
+   Un gabarit invalide est écarté.
+
+Seuls des textes déjà nettoyés sont transmis au modèle.
+
+### 4. Lire le résultat et adopter les propositions
+
+- `data/history-report.md` : le rapport complet, avec les exemples.
+- Le tableau des options : par type de demande, le nombre, la part, la proportion déjà
+  traitée par un texte récurrent, et s'il existe une réponse enregistrée. Une ligne
+  fréquente marquée « non » est une réponse à écrire.
+- **Propositions issues de l'historique** : chaque proposition indique combien de fois
+  le texte d'origine a été envoyé, et si elle recoupe une réponse existante. **Ouvrir
+  dans l'éditeur** la charge comme une nouvelle réponse ; elle n'entre dans la
+  bibliothèque qu'après votre relecture et un clic sur **Enregistrer**. **Écarter** la
+  retire ; une proposition traitée ne revient pas à l'analyse suivante.
+
+Rien n'est activé automatiquement, et l'analyse ne modifie ni la bibliothèque ni la
+liste des demandes envoyables seules.
 
 ## Les garde-fous
 
@@ -588,6 +690,12 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `POST /v1/replies/preview` | aperçu d'un texte avec une commande d'exemple |
 | `POST /v1/link` · `POST /v1/unlink` | rattache / détache un pseudo client et une commande (`{customerName, reference}`) |
 | `GET /v1/intents` | taxonomie complète |
+| `GET /v1/history` | état de l'historique collecté et de l'analyse en cours |
+| `POST /v1/history` | enregistre une conversation lue par le collecteur (nettoyée avant écriture) |
+| `POST /v1/history/known` | pour des lignes de la liste des conversations : déjà collectées ou non, et date du dernier message |
+| `POST /v1/history/preview` | lit une conversation sans l'enregistrer (essai avant collecte) |
+| `POST /v1/history/analyze` · `GET /v1/history/analysis` | lance l'analyse en tâche de fond (`{months, llm}`) · son état et le dernier résultat |
+| `GET /v1/replies/proposals` · `POST /v1/replies/proposals/dismiss` | propositions de réponses issues de l'historique : lecture, retrait |
 
 ---
 
@@ -626,6 +734,15 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
   chemins des ressources en dessous (`/orders`, `/shipments`…) sont déduits du nom des
   opérations et n'ont pas été confrontés à la documentation : `npm run whatnot:check`
   les vérifie un par un en dix secondes.
+- **Le collecteur d'historique a été validé sur une maquette, pas sur Whatnot.** La
+  messagerie réelle n'est pas accessible depuis l'environnement de développement. La
+  collecte a été exercée de bout en bout dans un navigateur sur une page imitant une
+  messagerie (liste chargée au défilement, messages anciens chargés en remontant,
+  séparateurs de date). L'essai de lecture affiché avant la collecte est là pour
+  confirmer, sur la vraie page, que les auteurs et les dates sont compris.
+- **Le classement et la mise en gabarit n'ont pas été exercés avec le vrai modèle**
+  (pas de clé API dans l'environnement de développement) : la chaîne est testée avec un
+  modèle simulé. Relisez les premières propositions avec attention.
 - **Deux comptes Whatnot.** Un relais sert un compte : celui de la clé. Pour un second
   compte, lancez un second relais avec sa clé, son port (`SAV_PORT`) et son dossier de
   données (`SAV_DATA_DIR`).
@@ -641,7 +758,7 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 ## Tests
 
 ```bash
-npm test    # 227 tests, ~2 s, aucun appel réseau
+npm test    # 258 tests, ~2 s, aucun appel réseau
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

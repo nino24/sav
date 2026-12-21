@@ -71,6 +71,19 @@
       .problems { color: #b91c1c; margin: 8px 0 0; padding-left: 18px; }
       details { margin-top: 10px; }
       summary { cursor: pointer; font-weight: 600; }
+
+      /* Historique et typologie */
+      .inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .inline select { width: auto; }
+      .inline button { margin-top: 0; }
+      .inline label { margin: 0; font-weight: 400; display: flex; align-items: center; gap: 5px; }
+      td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+      .proposal { border: 1px solid #d8dbe2; border-radius: 8px; padding: 12px; margin-top: 12px; }
+      .proposal h3 { margin: 0 0 2px; font-size: 14px; }
+      .proposal pre { white-space: pre-wrap; margin: 8px 0; padding: 10px; border-radius: 6px; background: rgba(127, 127, 127, 0.08); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .proposal button { margin-top: 4px; margin-right: 6px; padding: 6px 12px; }
+      .proposal .note { color: #92400e; font-size: 13px; }
+      blockquote { margin: 6px 0; padding: 4px 10px; border-left: 3px solid #d8dbe2; color: #5b6172; font-size: 13px; white-space: pre-wrap; }
     </style>
   </head>
   <body>
@@ -160,6 +173,49 @@
         <span id="replyStatus"></span>
       </div>
     </div>
+
+    <h2>Historique et typologie</h2>
+    <p class="hint">
+      Pour partir de vos vraies conversations plutôt que d'une liste théorique : collectez
+      l'historique depuis le panneau (lien « Historique » en bas, sur la messagerie Whatnot), puis
+      lancez l'analyse ici. Elle compte les types de demandes, repère les réponses que vous envoyez
+      déjà à l'identique, et en tire des propositions de réponses enregistrées. Rien n'est activé
+      sans votre relecture ; aucun pseudo, prénom, e-mail ou téléphone n'est conservé.
+    </p>
+    <p id="historyStatus">Non chargé.</p>
+    <div class="inline">
+      <select id="analysisMonths">
+        <option value="6">6 derniers mois</option>
+        <option value="5">5 derniers mois</option>
+        <option value="4">4 derniers mois</option>
+        <option value="3">3 derniers mois</option>
+      </select>
+      <label><input id="analysisLlm" type="checkbox" checked /> classer les demandes et rédiger les gabarits (modèle)</label>
+      <button id="analysisRun">Analyser</button>
+      <span id="analysisState"></span>
+    </div>
+
+    <div id="analysisResult" hidden>
+      <p id="analysisSummary"></p>
+      <table id="typologyTable">
+        <thead>
+          <tr>
+            <th>Type de demande</th><th class="num">Nombre</th><th class="num">Part</th>
+            <th class="num">Déjà traité par un texte récurrent</th><th>Réponse enregistrée</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div id="newTypes"></div>
+      <details id="recurringBox">
+        <summary>Réponses que vous envoyez déjà de façon récurrente</summary>
+        <div id="recurringList"></div>
+      </details>
+      <p class="hint">Rapport complet, avec les exemples : <code>data/history-report.md</code> côté relais.</p>
+    </div>
+
+    <h3 id="proposalsTitle" hidden>Propositions issues de l'historique</h3>
+    <div id="proposalList"></div>
 
     <h2>État de la configuration du relais</h2>
     <table id="configTable">

@@ -1,6 +1,6 @@
 {
   "name": "sav-whatnot",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Assistant SAV pour boutique Whatnot : triage, reponses automatiques sous garde-fous, journal d'audit.",
@@ -13,7 +13,8 @@
     "triage:demo": "node scripts/demo.js",
     "agent": "node agent/run.js",
     "whatnot:check": "node scripts/whatnot-check.js",
-    "whatnot:mock": "node test/fixtures/mock-server.js"
+    "whatnot:mock": "node test/fixtures/mock-server.js",
+    "history:analyze": "node scripts/history-analyze.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.68.0"

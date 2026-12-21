@@ -79,6 +79,15 @@ const HANDLERS = {
   saveReply: (payload) => relay('/v1/replies', { method: 'POST', body: payload }),
   deleteReply: (payload) => relay('/v1/replies/delete', { method: 'POST', body: payload }),
   previewReply: (payload) => relay('/v1/replies/preview', { method: 'POST', body: payload }),
+  // Historique : collecte (lecture seule) et analyse.
+  historyStatus: () => relay('/v1/history'),
+  historyKnown: (payload) => relay('/v1/history/known', { method: 'POST', body: payload }),
+  historySave: (payload) => relay('/v1/history', { method: 'POST', body: payload }),
+  historyPreview: (payload) => relay('/v1/history/preview', { method: 'POST', body: payload }),
+  historyAnalyze: (payload) => relay('/v1/history/analyze', { method: 'POST', body: payload }),
+  historyAnalysis: () => relay('/v1/history/analysis'),
+  proposals: () => relay('/v1/replies/proposals'),
+  dismissProposal: (payload) => relay('/v1/replies/proposals/dismiss', { method: 'POST', body: payload }),
   stats: () => relay('/v1/stats'),
   audit: () => relay('/v1/audit?limit=50'),
 };

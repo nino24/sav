@@ -161,9 +161,29 @@
     const explicit = query('messageList');
     if (explicit) return explicit;
 
-    const scrollables = [...document.querySelectorAll('div, section, ul, ol, main')]
+    // Zones qui defilent, ou qui defileraient si la conversation etait plus
+    // longue : un fil de trois messages ne deborde pas, mais reste le fil.
+    let scrollables = [...document.querySelectorAll('div, section, ul, ol, main')]
       .filter(visible)
-      .filter((el) => el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 150);
+      .filter((el) => {
+        if (el.clientHeight <= 150 || el.closest('.sav-panel')) return false;
+        if (el.scrollHeight > el.clientHeight + 40) return true;
+        const overflow = getComputedStyle(el).overflowY;
+        return overflow === 'auto' || overflow === 'scroll';
+      });
+
+    // Le fil est la zone qui surmonte le champ de saisie. Sans ce critere, la
+    // liste des conversations (souvent plus fournie) passerait pour le fil.
+    const composer = findComposer();
+    if (composer) {
+      const c = composer.getBoundingClientRect();
+      const above = scrollables.filter((el) => {
+        const r = el.getBoundingClientRect();
+        const overlap = Math.min(r.right, c.right) - Math.max(r.left, c.left);
+        return overlap > c.width * 0.5 && r.top < c.top && !el.contains(composer);
+      });
+      if (above.length) scrollables = above;
+    }
 
     let best = null;
     let bestScore = 0;
@@ -192,12 +212,34 @@
       if (matchesSignature(row, outgoingSignature)) return 'shop';
       return 'customer';
     }
-    const r = row.getBoundingClientRect();
+    const r = contentRect(row);
     const rowCenter = r.left + r.width / 2;
     const listCenter = listRect.left + listRect.width / 2;
     // Une bulle nettement a droite du centre est une reponse de la boutique.
     if (rowCenter - listCenter > listRect.width * 0.08) return 'shop';
     return 'customer';
+  }
+
+  /**
+   * Rectangle de ce qu'une ligne contient reellement. Une ligne occupe souvent
+   * toute la largeur du fil, la bulle etant poussee a droite a l'interieur :
+   * c'est la position de la bulle qui dit qui parle, pas celle de la ligne.
+   */
+  function contentRect(row) {
+    let node = row;
+    for (let depth = 0; depth < 5; depth += 1) {
+      const children = [...node.children].filter(visible);
+      if (children.length !== 1) break;
+      node = children[0];
+    }
+    const children = [...node.children].filter(visible);
+    if (node === row && children.length > 1) {
+      const rects = children.map((c) => c.getBoundingClientRect());
+      const left = Math.min(...rects.map((x) => x.left));
+      const right = Math.max(...rects.map((x) => x.right));
+      return { left, width: right - left };
+    }
+    return node.getBoundingClientRect();
   }
 
   function matchesSignature(row, signature) {
@@ -286,6 +328,266 @@
       .slice(0, 2000);
   }
 
+  // ------------------------------------------------------------ historique
+  //
+  // Lecture seule : ces fonctions parcourent la liste des conversations et
+  // lisent les fils. Elles n'ecrivent jamais dans le champ de saisie et ne
+  // cliquent sur rien d'autre qu'une ligne de la liste (ou un bouton « messages
+  // precedents »).
+
+  const OLDER_LABELS = /(messages? pr[ée]c[ée]dents?|plus anciens|voir plus|charger plus|afficher plus|load (more|earlier|older)|show (more|earlier|older)|earlier messages|older messages)/i;
+
+  function textRows(el) {
+    return [...(el?.children || [])].filter((c) => visible(c) && text(c).length > 0);
+  }
+
+  /** Descend dans les enveloppes a enfant unique jusqu'au niveau des lignes. */
+  function unwrapList(el) {
+    let node = el;
+    for (let depth = 0; node && depth < 4; depth += 1) {
+      const rows = textRows(node);
+      if (rows.length === 1 && textRows(rows[0]).length >= 3) node = rows[0];
+      else break;
+    }
+    return node;
+  }
+
+  /** Premier ancetre (ou l'element lui-meme) qui defile verticalement. */
+  function scrollerOf(el) {
+    let node = el;
+    while (node && node !== document.body && node.nodeType === 1) {
+      const overflow = getComputedStyle(node).overflowY;
+      if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight + 20) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  /**
+   * A partir d'un element clique dans une ligne de la liste des conversations,
+   * remonte jusqu'au conteneur des lignes : le premier ancetre dont le parent
+   * porte au moins trois enfants de meme balise.
+   */
+  function listContainerFor(el) {
+    let node = el;
+    while (node && node.parentElement && node !== document.body) {
+      const parent = node.parentElement;
+      const alike = [...parent.children].filter((c) => c.tagName === node.tagName && visible(c));
+      if (alike.length >= 3) return parent;
+      node = parent;
+    }
+    return null;
+  }
+
+  /** Une ligne de conversation se clique : lien, role, ou curseur « main ». */
+  function looksClickable(row) {
+    if (row.matches('a[href], button, [role="link"], [role="button"], [role="option"], [role="listitem"], [role="row"], [tabindex]')) return true;
+    if (row.querySelector('a[href], [role="link"], [role="button"]')) return true;
+    return getComputedStyle(row).cursor === 'pointer';
+  }
+
+  /**
+   * Liste des conversations : selecteur calibre, sinon le conteneur de lignes
+   * cliquables le plus fourni situe hors de la zone des messages.
+   */
+  function findThreadList() {
+    const explicit = query('threadList');
+    if (explicit) return unwrapList(explicit);
+
+    const messages = findMessageList();
+    const candidates = [...document.querySelectorAll('ul, ol, nav, aside, section, div')].filter(visible);
+    let best = null;
+    let bestScore = 0;
+    for (const el of candidates) {
+      if (el.closest('.sav-panel')) continue;
+      if (messages && (el === messages || el.contains(messages) || messages.contains(el))) continue;
+      const rows = textRows(el);
+      if (rows.length < 3) continue;
+      const sameTag = rows.filter((r) => r.tagName === rows[0].tagName).length;
+      if (sameTag < rows.length * 0.8) continue;
+      const clickable = rows.filter(looksClickable).length;
+      if (clickable < rows.length * 0.8) continue;
+      // Des lignes de hauteur comparable : une liste, pas une mise en page.
+      const heights = rows.map((r) => r.getBoundingClientRect().height);
+      const tallest = Math.max(...heights);
+      if (tallest > 220 || Math.min(...heights) < tallest * 0.4) continue;
+      const score = rows.length * Math.log2(2 + el.getBoundingClientRect().height);
+      if (score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Lignes visibles de la liste des conversations.
+   * @returns {{el: Element, key: string}[]} `key` : texte de la ligne, sert d'empreinte
+   */
+  function listThreads() {
+    const list = findThreadList();
+    if (!list) return [];
+    return textRows(list).map((el) => ({
+      el,
+      key: text(el).replace(/\s+/g, ' ').slice(0, 240),
+    }));
+  }
+
+  /**
+   * Fait defiler la liste des conversations d'un ecran.
+   * @returns {Promise<boolean>} false si elle n'a pas bouge (fin de liste)
+   */
+  async function scrollThreadList() {
+    const list = findThreadList();
+    if (!list) return false;
+    const scroller = scrollerOf(list);
+    if (scroller) {
+      const before = scroller.scrollTop;
+      scroller.scrollTop = before + Math.max(120, scroller.clientHeight * 0.8);
+      scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+      await sleep(900);
+      return scroller.scrollTop > before + 2;
+    }
+    const before = window.scrollY;
+    window.scrollBy(0, window.innerHeight * 0.8);
+    await sleep(900);
+    return window.scrollY > before + 2;
+  }
+
+  /** Empreinte du fil affiche : change quand une autre conversation s'ouvre. */
+  function threadFingerprint() {
+    const list = findMessageList();
+    const rows = list ? textRows(list) : [];
+    const head = rows.slice(0, 2).map((r) => text(r).slice(0, 80)).join('|');
+    const tail = rows.slice(-2).map((r) => text(r).slice(0, 80)).join('|');
+    return `${location.pathname}${location.search}#${rows.length}#${head}#${tail}`;
+  }
+
+  /**
+   * Ouvre une conversation en cliquant sa ligne, comme le ferait un salarie,
+   * puis attend que le fil affiche ait change et soit stable.
+   * @returns {Promise<boolean>} false si rien n'a change (deja ouverte, ou clic sans effet)
+   */
+  async function openThread(row) {
+    if (!row?.isConnected) return false;
+    const before = threadFingerprint();
+    row.scrollIntoView({ block: 'center' });
+    await sleep(120);
+
+    // On clique la ou un doigt se poserait : au milieu de la ligne. Le clic
+    // remonte ainsi par tous les ancetres, quel que soit celui qui ecoute. Si
+    // rien ne se passe (marge non cliquable), on essaie le lien de la ligne,
+    // puis ses textes, puis la ligne elle-meme.
+    const rect = row.getBoundingClientRect();
+    const atCenter = document.elementFromPoint(rect.left + rect.width * 0.4, rect.top + rect.height / 2);
+    const textLeaves = [...row.querySelectorAll('*')]
+      .filter((el) => visible(el) && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
+      .slice(0, 2);
+    const targets = [atCenter && row.contains(atCenter) ? atCenter : null, row.querySelector('a[href]'), ...textLeaves, row]
+      .filter(Boolean)
+      .filter((el, index, all) => all.indexOf(el) === index)
+      .slice(0, 4);
+
+    let changed = false;
+    for (const [index, target] of targets.entries()) {
+      if (!target.isConnected) continue;
+      const init = { bubbles: true, cancelable: true, view: window, button: 0 };
+      target.dispatchEvent(new PointerEvent('pointerdown', init));
+      target.dispatchEvent(new MouseEvent('mousedown', init));
+      target.dispatchEvent(new PointerEvent('pointerup', init));
+      target.dispatchEvent(new MouseEvent('mouseup', init));
+      target.click();
+      const patience = index === 0 ? 3000 : 1500;
+      for (let waited = 0; waited < patience && !changed; waited += 150) {
+        await sleep(150);
+        changed = threadFingerprint() !== before;
+      }
+      if (changed) break;
+    }
+    if (!changed) return false;
+
+    // Le fil se remplit parfois en deux temps : on attend qu'il ne bouge plus.
+    let last = threadFingerprint();
+    let stable = 0;
+    for (let waited = 0; waited < 4000 && stable < 3; waited += 200) {
+      await sleep(200);
+      const now = threadFingerprint();
+      stable = now === last ? stable + 1 : 0;
+      last = now;
+    }
+    return true;
+  }
+
+  /**
+   * Remonte en haut du fil jusqu'a ce que plus aucun message ancien n'arrive.
+   * @param {{maxRounds?: number, maxRows?: number}} options
+   * @returns {Promise<{rounds: number, complete: boolean}>} `complete` faux si un plafond a arrete la remontee
+   */
+  async function loadOlderMessages({ maxRounds = 40, maxRows = 800 } = {}) {
+    let idle = 0;
+    let rounds = 0;
+    while (rounds < maxRounds) {
+      const list = findMessageList();
+      if (!list) return { rounds, complete: false };
+      const scroller = scrollerOf(list) || list;
+      const before = `${textRows(list).length}|${scroller.scrollHeight}`;
+      if (textRows(list).length >= maxRows) return { rounds, complete: false };
+
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+      const more = [...scroller.querySelectorAll('button, [role="button"], a')]
+        .filter(visible)
+        .find((b) => OLDER_LABELS.test(text(b)) && text(b).length < 50);
+      if (more) more.click();
+
+      await sleep(700);
+      rounds += 1;
+      const after = `${textRows(findMessageList() || list).length}|${scroller.scrollHeight}`;
+      idle = after === before ? idle + 1 : 0;
+      if (idle >= 2) return { rounds, complete: true };
+    }
+    return { rounds, complete: false };
+  }
+
+  /** Indice de date porte par une ligne : balise <time>, sinon un attribut qui en a l'air. */
+  function dateHintOf(row) {
+    const time = row.matches('time') ? row : row.querySelector('time');
+    if (time) return time.getAttribute('datetime') || text(time);
+    for (const el of [row, ...row.querySelectorAll('[title], [data-timestamp], [data-time], [data-date]')]) {
+      const raw =
+        el.getAttribute('data-timestamp') || el.getAttribute('data-time') || el.getAttribute('data-date') || el.getAttribute('title');
+      if (!raw) continue;
+      // Horodatage numerique (secondes ou millisecondes).
+      if (/^\d{10}$/.test(raw)) return new Date(Number(raw) * 1000).toISOString();
+      if (/^\d{13}$/.test(raw)) return new Date(Number(raw)).toISOString();
+      if (raw.length <= 40 && /\d/.test(raw)) return raw;
+    }
+    return '';
+  }
+
+  /**
+   * Lit TOUT le fil affiche, sans le tronquer, avec les indices de date.
+   * Le texte est rendu brut : c'est le relais qui date, nettoie et anonymise.
+   * @returns {{threadId: string, customerName: string, rows: {author: string, text: string, dateHint: string}[]}|null}
+   */
+  function readThreadRaw(maxRows = 800) {
+    const list = findMessageList();
+    if (!list) return null;
+    const listRect = list.getBoundingClientRect();
+    const rows = textRows(list)
+      .slice(-maxRows)
+      .map((row) => ({
+        author: authorOf(row, listRect),
+        text: text(row).slice(0, 4000),
+        dateHint: dateHintOf(row),
+      }));
+    if (!rows.length) return null;
+    const customerName = findCustomerName();
+    return { threadId: threadIdFor(customerName), customerName, rows };
+  }
+
   // -------------------------------------------------------------- ecriture
 
   /**
@@ -372,6 +674,8 @@
       sendButton: Boolean(findSendButton(composer)),
       customerName: Boolean(findCustomerName()),
       outgoingSignature: Boolean(outgoingSignature),
+      // Utile seulement a la collecte de l'historique.
+      threadList: Boolean(findThreadList()),
     };
     const missing = Object.entries(found)
       .filter(([, ok]) => !ok)
@@ -421,7 +725,10 @@
       if (!el || el.closest('.sav-panel')) return;
       event.preventDefault();
       event.stopPropagation();
-      const selector = buildSelector(el);
+      // Pour la liste des conversations, le salarie clique UNE conversation :
+      // on retient le conteneur de toutes les lignes.
+      const picked = field === 'threadList' ? listContainerFor(el) || el : el;
+      const selector = buildSelector(picked);
       const result = { field, selector };
       if (field === 'outgoingMessage') {
         result.signature = { selector, classes: [...(el.classList || [])] };
@@ -471,7 +778,13 @@
     stopPicker,
     setCalibration,
     buildSelector,
+    // collecte de l'historique (lecture seule)
+    listThreads,
+    scrollThreadList,
+    openThread,
+    loadOlderMessages,
+    readThreadRaw,
     // exposes pour le debogage depuis la console
-    _internals: { findComposer, findSendButton, findMessageList, findCustomerName, threadIdFor },
+    _internals: { findComposer, findSendButton, findMessageList, findCustomerName, findThreadList, threadIdFor },
   };
 })();

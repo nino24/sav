@@ -358,3 +358,7 @@ body.sav-picking, body.sav-picking * { cursor: crosshair !important; }
   .sav-select { background: #1b1e25; border-color: #2c313c; }
   .sav-gap-note { background: #450a0a; color: #fecaca; }
 }
+
+/* Collecte de l'historique */
+.sav-field { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.sav-field > span { flex: none; width: 58px; font-size: 12px; font-weight: 600; }

@@ -105,6 +105,11 @@
         text: 'Diagnostic',
         onclick: () => emit('health'),
       }),
+      h('button', {
+        class: 'sav-link',
+        text: 'Historique',
+        onclick: () => emit('history'),
+      }),
     ]);
 
     root.append(toggle, header, controls, els.body, els.footer);
@@ -391,6 +396,135 @@
     expand();
   }
 
+  // ------------------------------------------------------------ historique
+
+  const day = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : '—');
+
+  const HARVEST_COUNTERS = [
+    ['read', 'conversations lues'],
+    ['messages', 'messages'],
+    ['alreadyKnown', 'déjà collectées, sautées'],
+    ['notOpened', 'non ouvertes'],
+    ['empty', 'illisibles'],
+    ['refused', 'refusées par le relais'],
+    ['undated', 'sans date reconnue'],
+    ['truncated', 'fils très longs, lus en partie'],
+  ];
+
+  function counterList(stats) {
+    return h(
+      'ul',
+      { class: 'sav-health' },
+      HARVEST_COUNTERS.filter(([key]) => key === 'read' || key === 'messages' || stats[key] > 0).map(([key, label]) =>
+        h('li', { text: `${stats[key]} ${label}` }),
+      ),
+    );
+  }
+
+  /**
+   * Ecran de collecte de l'historique.
+   * @param {object} view
+   * @param {'idle'|'running'|'done'} view.phase
+   * @param {object} [view.status]  etat de l'historique cote relais
+   * @param {object} [view.preview] lecture d'essai de la conversation ouverte
+   * @param {object} [view.stats]   compteurs de la collecte
+   * @param {string} [view.note]
+   * @param {string} [view.outcome] phrase de conclusion
+   * @param {string} [view.error]
+   * @param {{onStart?: Function, onStop?: Function, onBack?: Function}} handlers
+   */
+  function renderHarvest(view, handlers = {}) {
+    clearCountdown();
+    const nodes = [h('div', { class: 'sav-reasons-title', text: 'Historique des conversations' })];
+
+    if (view.phase === 'running') {
+      nodes.push(
+        h('p', { text: 'Collecte en cours. Laissez cet onglet ouvert et au premier plan.' }),
+        counterList(view.stats),
+        h('p', { class: 'sav-muted', text: view.note || '' }),
+        h('p', { class: 'sav-muted', text: 'Analyse et envoi automatiques suspendus pendant la collecte.' }),
+        h('button', { class: 'sav-btn sav-btn-ghost', text: 'Arrêter', onclick: handlers.onStop }),
+      );
+    } else if (view.phase === 'done') {
+      nodes.push(
+        h('p', { class: view.error ? 'sav-ko' : 'sav-ok', text: view.error || view.outcome }),
+        counterList(view.stats),
+        view.status
+          ? h('p', {
+              class: 'sav-muted',
+              text: `Au total : ${view.status.threads} conversation(s), du ${day(view.status.firstAt)} au ${day(view.status.lastAt)}.`,
+            })
+          : null,
+        h('p', {
+          text: 'Étape suivante : options de l\'extension, rubrique « Historique et typologie », bouton « Analyser ».',
+        }),
+        h('div', { class: 'sav-actions' }, [
+          h('button', { class: 'sav-btn sav-btn-primary', text: 'Reprendre la collecte', onclick: handlers.onBack }),
+        ]),
+      );
+    } else {
+      els.harvestMonths = h('select', { class: 'sav-select' }, [
+        h('option', { value: '6', text: '6 derniers mois' }),
+        h('option', { value: '3', text: '3 derniers mois' }),
+      ]);
+      els.harvestMax = h('select', { class: 'sav-select' }, [
+        h('option', { value: '300', text: '300 conversations au plus (≈ 15 min)' }),
+        h('option', { value: '600', text: '600 conversations au plus (≈ 30 min)', selected: 'selected' }),
+        h('option', { value: '1500', text: '1 500 conversations au plus (≈ 1 h 15)' }),
+        h('option', { value: '5000', text: 'Toute la période' }),
+      ]);
+      const status = view.status;
+      const preview = view.preview;
+      nodes.push(
+        h('p', {
+          text: 'Relit vos conversations passées pour établir la typologie des demandes et retrouver les réponses que vous envoyez déjà.',
+        }),
+        h('p', {
+          class: 'sav-muted',
+          text:
+            status && status.threads
+              ? `Déjà collecté : ${status.threads} conversation(s), ${status.messages} messages, du ${day(status.firstAt)} au ${day(status.lastAt)}. La collecte reprend sans les relire.`
+              : 'Rien n\'a encore été collecté.',
+        }),
+        preview
+          ? h('p', {
+              class: preview.messages && preview.fromShop && preview.fromCustomer ? 'sav-ok' : 'sav-ko',
+              text: preview.messages
+                ? `Essai sur la conversation ouverte : ${preview.messages} messages lus (${preview.fromCustomer} du client, ${preview.fromShop} de la boutique), dates reconnues sur ${Math.round(preview.datedShare * 100)} %.`
+                : 'Essai sur la conversation ouverte : aucun message lu. Calibrez l\'interface avant de lancer la collecte.',
+            })
+          : h('p', { class: 'sav-muted', text: 'Ouvrez une conversation pour vérifier la lecture avant de lancer.' }),
+        preview && preview.messages && preview.datedShare === 0
+          ? h('p', {
+              class: 'sav-muted',
+              text: 'Sans date reconnue, la collecte ne peut pas s\'arrêter d\'elle-même à la fin de la période : elle s\'arrêtera au nombre de conversations choisi.',
+            })
+          : null,
+        h('label', { class: 'sav-field' }, [h('span', { text: 'Période' }), els.harvestMonths]),
+        h('label', { class: 'sav-field' }, [h('span', { text: 'Volume' }), els.harvestMax]),
+        h('ul', { class: 'sav-health' }, [
+          h('li', { text: 'Lecture seule : rien n\'est écrit ni envoyé aux clients.' }),
+          h('li', { text: 'Les conversations ouvertes passent en « lues » dans Whatnot.' }),
+          h('li', { text: 'Aucun pseudo, prénom, e-mail ou téléphone n\'est enregistré.' }),
+        ]),
+        view.error ? h('p', { class: 'sav-ko', text: view.error }) : null,
+        h('div', { class: 'sav-actions' }, [
+          h('button', {
+            class: 'sav-btn sav-btn-primary',
+            text: status && status.threads ? 'Reprendre la collecte' : 'Lancer la collecte',
+            onclick: () =>
+              handlers.onStart({
+                months: Number(els.harvestMonths.value),
+                maxThreads: Number(els.harvestMax.value),
+              }),
+          }),
+        ]),
+      );
+    }
+    els.body.replaceChildren(...nodes.filter(Boolean));
+    expand();
+  }
+
   const FULFILLMENT_LABELS = {
     pending: 'En préparation',
     shipped: 'Expédiée',
@@ -543,6 +677,7 @@
     renderDecision,
     renderHealth,
     renderCalibration,
+    renderHarvest,
     startCountdown,
     clearCountdown,
     flash,

@@ -15,6 +15,7 @@
 (() => {
   const panel = window.SAV_PANEL;
   const adapter = window.SAV_ADAPTER;
+  const harvest = window.SAV_HARVEST;
   if (!panel || !adapter) return;
 
   const POLL_MS = 1500;
@@ -26,6 +27,8 @@
     lastSentText: '',
     busy: false,
     calibrating: false,
+    // Collecte de l'historique en cours : ni analyse ni envoi automatiques.
+    harvesting: false,
   };
 
   // ------------------------------------------------------------ transport
@@ -83,6 +86,7 @@
     panel.on('triage', () => runTriage({ manual: true }));
     panel.on('health', () => panel.renderHealth(adapter.health()));
     panel.on('calibrate', startCalibration);
+    panel.on('history', showHistory);
     panel.on('killswitch', async (enabled) => {
       const res = await call('setConfig', { killSwitch: enabled });
       if (!res.ok) {
@@ -102,7 +106,7 @@
   }
 
   function tick() {
-    if (state.busy || state.calibrating) return;
+    if (state.busy || state.calibrating || state.harvesting) return;
     const thread = adapter.readThread();
     if (!thread) return;
 
@@ -135,6 +139,10 @@
 
   async function runTriage({ manual, thread }) {
     if (state.busy) return;
+    if (state.harvesting) {
+      if (manual) panel.flash('Collecte de l\'historique en cours : arrêtez-la d\'abord');
+      return;
+    }
     const current = thread || adapter.readThread();
     if (!current) {
       if (manual) {
@@ -249,6 +257,12 @@
   const GAP = /\[[^\[\]\n]{1,60} \?\]/;
 
   async function performSend(decision, textToSend, originalText, threadId, replyId) {
+    // Pendant la collecte, les conversations defilent : un envoi partirait
+    // dans la mauvaise. Rien ne s'envoie, quelle qu'en soit l'origine.
+    if (state.harvesting) {
+      panel.flash('Collecte de l\'historique en cours : aucun envoi');
+      return;
+    }
     if (!textToSend?.trim()) {
       panel.flash('Rien à envoyer');
       return;
@@ -293,6 +307,80 @@
     call('outcome', { decisionId, status, threadId, ...extra });
   }
 
+  // ----------------------------------------------------------- historique
+
+  const HARVEST_OUTCOMES = {
+    window: 'Collecte terminée : la fin de la période demandée est atteinte.',
+    end_of_list: 'Collecte terminée : toute la liste des conversations a été parcourue.',
+    max: 'Collecte arrêtée au volume demandé. Relancez-la pour aller plus loin : elle reprend où elle s\'est arrêtée.',
+    stopped: 'Collecte arrêtée. Ce qui a été lu est enregistré ; elle reprendra où elle s\'est arrêtée.',
+    guard: 'Collecte interrompue : la liste des conversations se réécrit en boucle. Ce qui a été lu est enregistré.',
+  };
+
+  /** Ecran d'accueil de la collecte, avec un essai de lecture sur la conversation ouverte. */
+  async function showHistory({ error } = {}) {
+    if (state.harvesting) return;
+    if (!harvest) {
+      panel.renderMessage('Collecteur indisponible : rechargez l\'extension.', 'ko');
+      return;
+    }
+    const status = await call('historyStatus');
+    if (!status.ok) {
+      panel.renderMessage(`Relais injoignable : ${status.error}`, 'ko');
+      panel.expand();
+      return;
+    }
+    let preview = null;
+    const raw = adapter.readThreadRaw();
+    if (raw) {
+      const res = await call('historyPreview', { rows: raw.rows, harvestedAt: new Date().toISOString() });
+      if (res.ok) preview = res.data;
+    }
+    panel.renderHarvest({ phase: 'idle', status: status.data, preview, error }, { onStart: startHarvest });
+  }
+
+  async function startHarvest({ months, maxThreads }) {
+    if (state.harvesting || state.busy) return;
+    // Une decision en attente (compte a rebours d'envoi compris) est abandonnee :
+    // elle concernait une conversation que la collecte va quitter.
+    panel.clearCountdown();
+    if (state.decision) {
+      reportOutcome(state.decision.decisionId, 'cancelled', '');
+      state.decision = null;
+    }
+    state.harvesting = true;
+    panel.renderHarvest(
+      { phase: 'running', stats: { read: 0, messages: 0 }, note: 'démarrage…' },
+      { onStop: () => harvest.stop() },
+    );
+
+    const result = await harvest.run({
+      months,
+      maxThreads,
+      call,
+      onProgress: ({ stats, note }) =>
+        panel.renderHarvest({ phase: 'running', stats, note }, { onStop: () => harvest.stop() }),
+    });
+
+    // La conversation restee affichee est ancienne : on la tient pour deja vue,
+    // sinon la veille l'analyserait (et pourrait y repondre) des la reprise.
+    const open = adapter.readThread();
+    state.lastSignature = open ? signatureOf(open) : '';
+    state.harvesting = false;
+
+    const status = await call('historyStatus');
+    panel.renderHarvest(
+      {
+        phase: 'done',
+        stats: result.stats,
+        status: status.ok ? status.data : null,
+        outcome: HARVEST_OUTCOMES[result.reason] || 'Collecte terminée.',
+        error: result.error,
+      },
+      { onBack: () => showHistory() },
+    );
+  }
+
   // ---------------------------------------------------------- calibration
 
   const CALIBRATION_STEPS = [
@@ -317,6 +405,11 @@
     {
       field: 'customerName',
       instruction: 'Cliquez sur le nom du client affiché en haut de la conversation.',
+    },
+    {
+      field: 'threadList',
+      instruction:
+        'Cliquez sur une conversation dans la LISTE des conversations (n\'importe laquelle). Sert uniquement à la collecte de l\'historique ; vous pouvez passer cette étape.',
     },
   ];
 

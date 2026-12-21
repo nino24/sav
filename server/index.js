@@ -22,16 +22,21 @@ import { Links } from './links.js';
 import { resolveOrder } from './resolve.js';
 import { ReplyStore } from './replies.js';
 import { identityKey } from './identity.js';
+import { HistoryStore } from './history.js';
+import { ProposalStore } from './proposals.js';
+import { runAnalysis, lastAnalysis } from './analysis-run.js';
 import { redact } from '../core/redact.js';
 import { VARIABLES, renderLibrary, renderTemplate, validateTemplate } from '../core/replies.js';
 import { buildValues } from '../core/templates.js';
-import { classify, RefusalError } from './anthropic.js';
+import { classify, historyLlm, RefusalError } from './anthropic.js';
 import { decide, ACTION } from '../core/policy.js';
 import { INTENTS, AUTO_SENDABLE } from '../core/intents.js';
 import { countTrailingCustomerMessages, lastCustomerMessage } from '../core/thread.js';
 
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 256 * 1024;
+// Une conversation entiere, avec ses messages anciens, pese plus qu'un triage.
+const MAX_HISTORY_BYTES = 6 * 1024 * 1024;
 
 // Node >= 21.7 sait charger un .env sans dependance.
 try {
@@ -59,6 +64,13 @@ await catalog.load();
 await links.load();
 await replies.load();
 
+// Historique collecte par l'extension, et analyse qui en est tiree.
+const history = new HistoryStore({ dataDir: configStore.DATA_DIR });
+const proposals = new ProposalStore({ dataDir: configStore.DATA_DIR });
+await history.load();
+/** Analyse en cours ou derniere analyse lancee depuis les options. */
+const analysisJob = { state: 'idle', progress: '', startedAt: null, finishedAt: null, error: null, summary: null };
+
 function startCatalogSync() {
   if (!catalog.configured) return;
   const run = () =>
@@ -78,6 +90,10 @@ function startCatalogSync() {
 
 const server = createServer((req, res) => {
   handle(req, res).catch((err) => {
+    // Requete mal formee ou trop grosse : une erreur du client, pas du relais.
+    if (err.status === 400 || err.status === 413) {
+      return send(res, err.status, { error: err.status === 413 ? 'too_large' : 'bad_request', message: err.message });
+    }
     console.error('[sav] erreur non geree', err);
     send(res, 500, { error: 'internal_error', message: err.message });
   });
@@ -182,6 +198,42 @@ async function handle(req, res) {
     }
     case 'POST /v1/replies/preview':
       return previewReply(req, res, current);
+    case 'GET /v1/history':
+      return send(res, 200, { ...history.status(), analysis: publicJob() });
+    case 'POST /v1/history': {
+      // Une conversation lue par le collecteur. Seuls des messages nettoyes
+      // sont ecrits ; le pseudo ne sert qu'au nettoyage.
+      const body = await readJson(req, MAX_HISTORY_BYTES);
+      if (!String(body.threadId || '').trim()) {
+        return send(res, 400, { error: 'bad_request', message: 'threadId requis' });
+      }
+      return send(res, 200, await history.save(body));
+    }
+    case 'POST /v1/history/known': {
+      const body = await readJson(req, MAX_HISTORY_BYTES);
+      const listKeys = Array.isArray(body.listKeys) ? body.listKeys.map(String) : [];
+      return send(res, 200, history.lookup(listKeys));
+    }
+    case 'POST /v1/history/preview':
+      return send(res, 200, history.preview(await readJson(req, MAX_HISTORY_BYTES)));
+    case 'POST /v1/history/analyze':
+      return startAnalysis(req, res, current);
+    case 'GET /v1/history/analysis':
+      return send(res, 200, { job: publicJob(), analysis: await lastAnalysis(configStore.DATA_DIR) });
+    case 'GET /v1/replies/proposals':
+      return send(res, 200, await proposals.list());
+    case 'POST /v1/replies/proposals/dismiss': {
+      const body = await readJson(req);
+      const done = await proposals.dismiss(String(body.id || ''));
+      if (!done) return send(res, 404, { error: 'not_found', message: 'Proposition introuvable' });
+      await store.record({
+        type: 'reply_change',
+        at: new Date().toISOString(),
+        action: body.adopted ? 'proposal_adopted' : 'proposal_dismissed',
+        replyId: String(body.id),
+      });
+      return send(res, 200, { ok: true });
+    }
     case 'GET /v1/orders':
       // Diagnostic de l'export commandes : combien de lignes, quelles colonnes
       // reconnues. C'est le premier endroit a regarder si « suivi de commande »
@@ -190,6 +242,87 @@ async function handle(req, res) {
     default:
       return send(res, 404, { error: 'not_found', path: url.pathname });
   }
+}
+
+// ------------------------------------------------------------ historique
+
+function publicJob() {
+  return { ...analysisJob };
+}
+
+/**
+ * Lance l'analyse de l'historique en tache de fond : elle dure de quelques
+ * secondes a plusieurs minutes, trop pour une requete de l'extension. L'etat se
+ * lit sur GET /v1/history/analysis.
+ * Corps : { months?: 3..6, minCluster?: number, llm?: boolean }
+ */
+async function startAnalysis(req, res, current) {
+  const body = await readJson(req);
+  if (analysisJob.state === 'running') {
+    return send(res, 409, { error: 'already_running', message: 'Une analyse est déjà en cours' });
+  }
+  const months = Number.isInteger(body.months) && body.months >= 1 && body.months <= 24 ? body.months : 6;
+  const minCluster = Number.isInteger(body.minCluster) && body.minCluster >= 2 ? body.minCluster : 3;
+  if (history.all().length === 0) {
+    return send(res, 400, {
+      error: 'empty_history',
+      message: 'Aucune conversation collectée : lancez d\'abord la collecte depuis le panneau (lien « Historique »)',
+    });
+  }
+
+  Object.assign(analysisJob, {
+    state: 'running',
+    progress: 'démarrage',
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    error: null,
+    summary: null,
+  });
+
+  runAnalysis({
+    dataDir: configStore.DATA_DIR,
+    months,
+    minCluster,
+    llm: body.llm === false ? null : historyLlm(current),
+    onProgress: (message) => {
+      analysisJob.progress = message;
+    },
+  })
+    .then(async ({ analysis, pendingProposals }) => {
+      Object.assign(analysisJob, {
+        state: 'done',
+        progress: 'terminé',
+        finishedAt: new Date().toISOString(),
+        summary: { ...analysis.counts, classified: analysis.classified, pendingProposals },
+      });
+      await store.record({
+        type: 'history_analysis',
+        at: analysisJob.finishedAt,
+        months,
+        threads: analysis.counts.threads,
+        exchanges: analysis.counts.exchanges,
+        proposals: pendingProposals,
+      });
+    })
+    .catch((err) => {
+      console.error('[sav] analyse de l\'historique en echec', err.message);
+      Object.assign(analysisJob, {
+        state: 'failed',
+        finishedAt: new Date().toISOString(),
+        error: describeLlmError(err),
+      });
+    });
+
+  return send(res, 202, { job: publicJob() });
+}
+
+/** Message d'erreur exploitable par un salarie, pas une trace technique. */
+function describeLlmError(err) {
+  const message = String(err?.message || err);
+  if (err?.status === 401 || /api[_ -]?key|authentication|x-api-key|auth/i.test(message)) {
+    return 'Clé API Anthropic absente ou refusée : vérifiez ANTHROPIC_API_KEY côté relais, ou relancez l\'analyse sans modèle pour obtenir au moins les réponses récurrentes.';
+  }
+  return message;
 }
 
 /**
@@ -591,26 +724,36 @@ function send(res, status, payload) {
   return res.end(body);
 }
 
-function readJson(req) {
+function readJson(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(new Error('Corps de requete trop volumineux'));
-        req.destroy();
+      // Au-dela de la limite on cesse d'accumuler, mais on laisse la requete
+      // se terminer : couper la connexion empecherait de repondre proprement.
+      if (size > maxBytes) {
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        const err = new Error('Corps de requete trop volumineux');
+        err.status = 413;
+        return reject(err);
+      }
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw.trim()) return resolve({});
       try {
         resolve(JSON.parse(raw));
       } catch (err) {
-        reject(new Error(`JSON invalide : ${err.message}`));
+        err.message = `JSON invalide : ${err.message}`;
+        err.status = 400;
+        reject(err);
       }
     });
     req.on('error', reject);

@@ -17,7 +17,8 @@ const RULES = [
     guard: (match) => luhn(match.replace(/\D/g, '')),
   },
   // Coordonnees personnelles : inutiles au triage, a ne jamais conserver.
-  { name: 'email', re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, replace: '[EMAIL_MASQUE]' },
+  // Lettres accentuees comprises : « léa.martin@… » doit disparaitre en entier.
+  { name: 'email', re: /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu, replace: '[EMAIL_MASQUE]' },
   // Telephones francais (06 12 34 56 78, +33 6 12…). Le motif exige un debut de
   // mot : un numero de suivi comme 8J0157… n'est pas concerne.
   {

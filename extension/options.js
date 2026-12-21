@@ -179,6 +179,7 @@ function renderReplyList() {
 
 function selectReply(reply) {
   editor.current = reply;
+  editor.fromProposal = null;
   $('replyTitle').value = reply.title || '';
   $('replyBodyFr').value = reply.body?.fr || '';
   $('replyBodyEn').value = reply.body?.en || '';
@@ -290,6 +291,11 @@ function initReplyEditor() {
       $('replyStatus').className = 'ko';
       return;
     }
+    if (editor.fromProposal) {
+      await send('dismissProposal', { id: editor.fromProposal, adopted: true });
+      editor.fromProposal = null;
+      loadProposals();
+    }
     await loadReplies(res.data.reply.id);
     $('replyStatus').textContent = 'Enregistré.';
     $('replyStatus').className = 'ok';
@@ -313,3 +319,180 @@ function initReplyEditor() {
 }
 
 initReplyEditor();
+
+// ====================================================================
+// Historique et typologie
+// ====================================================================
+
+const historyUi = { pollTimer: null };
+const dayOf = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : '—');
+const percent = (ratio) => `${Math.round((ratio || 0) * 100)} %`;
+
+async function loadHistoryStatus() {
+  const res = await send('historyStatus');
+  if (!res.ok) {
+    $('historyStatus').textContent = `Historique indisponible : ${res.error}`;
+    return;
+  }
+  const s = res.data;
+  $('historyStatus').textContent = s.threads
+    ? `${s.threads} conversation(s) collectée(s), ${s.messages} messages (${s.fromCustomer} de clients, ${s.fromShop} de la boutique), du ${dayOf(s.firstAt)} au ${dayOf(s.lastAt)}. Dates reconnues sur ${percent(s.datedShare)} des messages.`
+    : 'Aucune conversation collectée pour l\'instant.';
+  $('analysisRun').disabled = !s.threads;
+}
+
+function renderAnalysis(analysis) {
+  const box = $('analysisResult');
+  if (!analysis) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const c = analysis.counts;
+  $('analysisSummary').textContent =
+    `Analyse du ${dayOf(analysis.generatedAt)} sur ${analysis.window.months} mois : ${c.exchanges} demande(s) client dans ${c.threads} conversation(s). ` +
+    `${c.coveredByRecurring} réponse(s) sur ${c.answered} (${percent(c.answered ? c.coveredByRecurring / c.answered : 0)}) sont des textes que vous envoyez déjà à l'identique.`;
+
+  const body = $('typologyTable').querySelector('tbody');
+  body.replaceChildren();
+  if (!analysis.classified) {
+    const row = el('tr');
+    row.appendChild(el('td', { colSpan: 5 }, 'Demandes non classées : analyse lancée sans modèle.'));
+    body.appendChild(row);
+  }
+  for (const item of analysis.classified ? analysis.typology : []) {
+    const row = el('tr');
+    row.append(
+      el('td', { title: (item.examples || []).join('\n\n') }, item.label),
+      el('td', { className: 'num' }, String(item.count)),
+      el('td', { className: 'num' }, percent(item.share)),
+      el('td', { className: 'num' }, percent(item.recurringShare)),
+      el('td', { className: item.hasSavedReply ? '' : 'ko' }, item.hasSavedReply ? 'oui' : 'non'),
+    );
+    body.appendChild(row);
+  }
+
+  const extra = $('newTypes');
+  extra.replaceChildren();
+  if (analysis.newTypes?.length) {
+    extra.appendChild(el('p', {}, 'Demandes fréquentes absentes de la typologie actuelle :'));
+    for (const type of analysis.newTypes) {
+      extra.appendChild(el('p', {}, `${type.label} — ${type.count} fois`));
+      for (const example of type.examples) extra.appendChild(el('blockquote', {}, example));
+    }
+  }
+
+  const recurring = $('recurringList');
+  recurring.replaceChildren();
+  $('recurringBox').hidden = !analysis.recurringReplies?.length;
+  for (const reply of analysis.recurringReplies || []) {
+    const about = reply.intent ? ` — répond surtout à « ${editor.intents[reply.intent] || reply.intent} »` : '';
+    recurring.appendChild(el('p', {}, `Envoyée ${reply.count} fois${about}`));
+    recurring.appendChild(el('blockquote', {}, reply.text));
+  }
+}
+
+async function loadProposals() {
+  const res = await send('proposals');
+  const list = $('proposalList');
+  list.replaceChildren();
+  const items = res.ok ? res.data.proposals : [];
+  $('proposalsTitle').hidden = items.length === 0;
+  for (const proposal of items) {
+    const card = el('div', { className: 'proposal' });
+    card.appendChild(el('h3', {}, proposal.title));
+    const origin = [`Tirée d'un texte envoyé ${proposal.basedOn?.count ?? '?'} fois`];
+    if (proposal.intents?.length) {
+      origin.push(`pour « ${proposal.intents.map((key) => editor.intents[key] || key).join(', ')} »`);
+    }
+    card.appendChild(el('p', { className: 'hint' }, `${origin.join(', ')}.`));
+    if (proposal.overlaps) {
+      card.appendChild(el('p', { className: 'note' }, `Recoupe la réponse existante « ${proposal.overlaps.title} » : à fusionner plutôt qu'à ajouter.`));
+    } else if (proposal.sameIntent?.length) {
+      card.appendChild(
+        el('p', { className: 'note' }, `Une réponse existe déjà pour ce type de demande (${proposal.sameIntent.map((r) => `« ${r.title} »`).join(', ')}) : à comparer.`),
+      );
+    }
+    card.appendChild(el('pre', {}, proposal.body?.fr || ''));
+
+    const open = el('button', { type: 'button' }, 'Ouvrir dans l\'éditeur');
+    open.addEventListener('click', () => {
+      // Chargee comme une NOUVELLE reponse : elle n'entre dans la bibliotheque
+      // qu'au clic sur « Enregistrer », apres relecture.
+      selectReply({ id: '', title: proposal.title, intents: proposal.intents || [], when: proposal.when || {}, body: proposal.body, builtin: false });
+      editor.fromProposal = proposal.id;
+      $('replyStatus').textContent = 'Proposition chargée : relisez, ajustez, puis enregistrez.';
+      $('replyStatus').className = '';
+      $('replyTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    const dismiss = el('button', { type: 'button', className: 'secondary' }, 'Écarter');
+    dismiss.addEventListener('click', async () => {
+      await send('dismissProposal', { id: proposal.id });
+      loadProposals();
+    });
+    card.append(open, dismiss);
+    list.appendChild(card);
+  }
+}
+
+function showJob(job) {
+  const state = $('analysisState');
+  if (!job || job.state === 'idle') {
+    state.textContent = '';
+  } else if (job.state === 'running') {
+    state.textContent = `Analyse en cours — ${job.progress}`;
+    state.className = '';
+  } else if (job.state === 'failed') {
+    state.textContent = `Échec : ${job.error}`;
+    state.className = 'ko';
+  } else {
+    state.textContent = `Terminé : ${job.summary?.pendingProposals ?? 0} proposition(s) à relire.`;
+    state.className = 'ok';
+  }
+  $('analysisRun').disabled = job?.state === 'running';
+}
+
+/** Les libelles des types de demandes viennent avec la bibliotheque de reponses. */
+async function ensureIntentLabels() {
+  if (Object.keys(editor.intents).length) return;
+  const res = await send('replies');
+  if (res.ok) editor.intents = res.data.intents;
+}
+
+async function pollAnalysis() {
+  clearTimeout(historyUi.pollTimer);
+  await ensureIntentLabels();
+  const res = await send('historyAnalysis');
+  if (!res.ok) return;
+  const { job, analysis } = res.data;
+  // Un echec plus ancien que la derniere analyse reussie (lancee entre-temps en
+  // ligne de commande, par exemple) n'a plus lieu d'etre affiche.
+  const stale = job.state === 'failed' && analysis && analysis.generatedAt > (job.finishedAt || '');
+  showJob(stale ? null : job);
+  if (res.data.job.state === 'running') {
+    historyUi.pollTimer = setTimeout(pollAnalysis, 1500);
+    return;
+  }
+  renderAnalysis(res.data.analysis);
+  loadProposals();
+}
+
+function initHistory() {
+  $('analysisRun').addEventListener('click', async () => {
+    const res = await send('historyAnalyze', {
+      months: Number($('analysisMonths').value),
+      llm: $('analysisLlm').checked,
+    });
+    if (!res.ok) {
+      $('analysisState').textContent = res.error;
+      $('analysisState').className = 'ko';
+      return;
+    }
+    showJob(res.data.job);
+    historyUi.pollTimer = setTimeout(pollAnalysis, 800);
+  });
+  loadHistoryStatus();
+  pollAnalysis();
+}
+
+initHistory();
