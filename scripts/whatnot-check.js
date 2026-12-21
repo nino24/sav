@@ -13,7 +13,9 @@
  *      rapprochement automatique client <-> commande)
  *   4. a quoi ressemble une commande une fois reconstituee ?
  *
- * Lecture seule : aucun appel ne modifie quoi que ce soit dans la boutique.
+ * Lecture seule : aucun appel ne modifie quoi que ce soit dans la boutique, et
+ * aucune donnee acheteur n'est affichee — le script dit seulement SI l'API en
+ * renvoie, jamais lesquelles.
  */
 
 import { WhatnotClient, DEFAULT_BASE_URL, DEFAULT_PATHS } from '../server/whatnot.js';
@@ -59,8 +61,9 @@ console.log(`  adresse : ${client.baseUrl}${env.baseUrl ? '' : '   (valeur par d
 console.log(`  en-tete : ${client.authHeader}: ${client.authScheme ? `${client.authScheme} ` : ''}<jeton>`);
 
 if (!client.configured) {
-  line(KO, 'WHATNOT_API_TOKEN absent');
-  console.log('\n  Ajoutez le jeton dans .env :  WHATNOT_API_TOKEN=...\n');
+  line(KO, 'WHATNOT_API_KEY absente de l\'environnement');
+  console.log('\n  Definissez-la dans le shell, jamais dans un fichier du projet :');
+  console.log('    export WHATNOT_API_KEY=...   (cle en lecture seule)\n');
   process.exit(1);
 }
 

@@ -12,9 +12,15 @@
  *  - le 429 est traite via `ratelimit-reset` plutot qu'avec un backoff aveugle.
  *
  * Le client ne connait rien du metier : il parle HTTP, pagine, limite le debit.
+ *
+ * LECTURE SEULE. Regle de la boutique : on ne cree, ne modifie, n'annule ni ne
+ * supprime rien chez Whatnot. Le client refuse donc toute methode autre que
+ * GET, avant meme d'ouvrir une connexion : ce n'est pas une convention que le
+ * reste du code doit respecter, c'est une impossibilite. La cle elle-meme doit
+ * etre creee avec les seuls droits de lecture.
  */
 
-const DEFAULT_BASE_URL = 'https://api.whatnot.com/v1';
+const DEFAULT_BASE_URL = 'https://api.whatnot.com/seller-api/rest/v2';
 
 /**
  * Chemins des ressources, relatifs a `baseUrl`.
@@ -118,9 +124,15 @@ export class WhatnotClient {
   /**
    * Requete brute, limitee en debit et retentee sur 429 / 5xx.
    * @param {string} path chemin commencant par /
-   * @param {{method?: string, query?: object, body?: object}} options
+   * @param {{method?: string, query?: object}} options
    */
-  async request(path, { method = 'GET', query, body } = {}) {
+  async request(path, { method = 'GET', query } = {}) {
+    if (String(method).toUpperCase() !== 'GET') {
+      throw new WhatnotError(
+        `Lecture seule : la methode ${method} est refusee (aucune ecriture chez Whatnot)`,
+        { path },
+      );
+    }
     if (!this.configured) {
       throw new WhatnotError('Jeton API Whatnot absent', { path });
     }
@@ -135,15 +147,13 @@ export class WhatnotClient {
       const response = await this.limiter.schedule(() => {
         this.stats.requests += 1;
         return this.fetchImpl(url.toString(), {
-          method,
+          method: 'GET',
           headers: {
             [this.authHeader]: this.authScheme
               ? `${this.authScheme} ${this.token}`
               : this.token,
             accept: 'application/json',
-            ...(body ? { 'content-type': 'application/json' } : {}),
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
         });
       });
 

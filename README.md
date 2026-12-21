@@ -77,7 +77,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outil en ligne de commande pour calibrer les seuils. |
-| `test/` | 219 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 227 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -112,17 +112,39 @@ Le relais affiche un **jeton d'accès** au démarrage. Copiez-le, il sert à l'�
 
 Whatnot expose désormais une API vendeur. Le relais s'en sert pour savoir, à tout
 moment, **ce que contient une commande, où en est son colis et quel est son numéro
-de suivi**. Ajoutez le jeton de votre application dans `.env` :
+de suivi**.
 
-```
-WHATNOT_API_TOKEN=...
-```
-
-puis vérifiez la connexion — ce script est en lecture seule :
+Créez une clé dans le tableau de bord développeur de Whatnot en ne cochant **que les
+droits de lecture**, puis passez-la par une variable d'environnement — jamais dans un
+fichier du projet, `.env` compris :
 
 ```bash
-npm run whatnot:check
+export WHATNOT_API_KEY=...
+npm run whatnot:check      # diagnostic, en lecture seule
+npm start
 ```
+
+L'adresse par défaut est `https://api.whatnot.com/seller-api/rest/v2`, avec l'en-tête
+`Authorization: Bearer <clé>`.
+
+#### Deux règles appliquées par le code
+
+**Lecture seule.** Le relais ne crée, ne modifie, n'annule ni ne supprime rien chez
+Whatnot. Ce n'est pas une convention : le client HTTP refuse toute méthode autre que
+`GET` avant d'ouvrir une connexion, et n'expose aucune opération d'écriture. Un test le
+vérifie sur chaque appel émis. Pour les sessions Claude Code ouvertes sur ce dépôt,
+`.claude/settings.json` interdit en plus les outils d'écriture du connecteur Whatnot
+(création ou modification de produit, stock, annulation de commande, étiquette, numéro
+de suivi, génération de rapport, déconnexion).
+
+**Aucune donnée acheteur dans les fichiers.** Ni nom, ni adresse, ni e-mail, ni même le
+pseudo. Le relais a besoin de reconnaître un client d'une conversation à l'autre, pas de
+savoir qui il est : il écrit donc une **empreinte** du pseudo, salée par une valeur
+propre à votre installation (`data/.salt`). `catalog.json`, `links.json` et le journal
+d'audit ne contiennent que des empreintes ; les extraits de messages conservés au
+journal sont masqués (e-mail, téléphone, moyens de paiement). Si l'API se met un jour à
+renvoyer l'acheteur, seul son pseudo est lu, le temps d'en calculer l'empreinte — un
+test vérifie qu'aucun fichier n'en garde trace.
 
 ```
 1. Authentification
@@ -140,9 +162,9 @@ npm run whatnot:check
 ```
 
 Si une étape échoue, le script dit laquelle et quoi régler. L'adresse de base, le
-mode d'authentification et chaque chemin de ressource se surchargent dans `.env`
-(`WHATNOT_API_BASE_URL`, `WHATNOT_API_AUTH_HEADER`, `WHATNOT_API_PATHS`) sans toucher
-au code.
+mode d'authentification et chaque chemin de ressource se surchargent par variable
+d'environnement (`WHATNOT_API_BASE_URL`, `WHATNOT_API_AUTH_HEADER`, `WHATNOT_API_PATHS`)
+sans toucher au code.
 
 #### Ce que l'API apporte, et ce qu'elle ne donne pas
 
@@ -201,7 +223,7 @@ Pour essayer sans jeton réel, un faux serveur reproduit les réponses de l'API 
 
 ```bash
 npm run whatnot:mock          # dans un terminal
-WHATNOT_API_BASE_URL=http://127.0.0.1:8799/v1 WHATNOT_API_TOKEN=test npm start
+WHATNOT_API_BASE_URL=http://127.0.0.1:8799/seller-api/rest/v2 WHATNOT_API_KEY=test npm start
 ```
 
 ### 3. L'export de commandes (complément)
@@ -513,8 +535,9 @@ export de commandes est incomplet, c'est le gain le plus facile) et `outcomes.ed
 (beaucoup de brouillons corrigés avant envoi = le prompt ou la politique retour du
 `.env` mérite d'être précisé).
 
-`data/` contient des données personnelles de clients. Le `.gitignore` l'exclut du dépôt,
-sauf l'exemple. Sauvegardez-le comme vous sauvegardez votre comptabilité, et purgez-le
+`data/` contient les données d'exploitation de la boutique. Les clients n'y figurent que
+sous forme d'empreintes, mais le texte des messages peut contenir ce qu'un client y a
+écrit de lui-même. Le `.gitignore` l'exclut du dépôt, sauf l'exemple. Sauvegardez-le comme vous sauvegardez votre comptabilité, et purgez-le
 selon votre politique de conservation RGPD.
 
 ---
@@ -576,7 +599,7 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | « Impossible de lire la conversation » | l'heuristique DOM a échoué → **Calibrer l'interface** |
 | Les messages du client sont pris pour les vôtres | l'étape 2 de la calibration n'a pas été faite (bulle sortante) |
 | `suivi de commande` ne part jamais seul | regardez le motif dans le panneau. `unverified_order_match` : la commande n'est pas rattachée au client (bouton **Oui, la rattacher**, ou export CSV). `missing_context` : pas encore de numéro de suivi, ou transporteur sans lien connu (à ajouter dans `core/carriers.js`) |
-| `npm run whatnot:check` échoue en 401/403 | jeton refusé : valeur, expiration, ou mode d'authentification (`WHATNOT_API_AUTH_SCHEME`, `WHATNOT_API_AUTH_HEADER`) |
+| `npm run whatnot:check` échoue en 401/403 | clé refusée : valeur, expiration, droits de lecture, ou mode d'authentification (`WHATNOT_API_AUTH_SCHEME`, `WHATNOT_API_AUTH_HEADER`) |
 | `npm run whatnot:check` échoue en 404 | adresse de base ou chemin différent de la valeur par défaut : `WHATNOT_API_BASE_URL`, `WHATNOT_API_PATHS` |
 | Le catalogue est vide ou ancien | `GET /v1/whatnot` : `lastSyncError` donne la cause ; le relais continue sur le dernier état connu |
 | Tout part en brouillon | regardez `blockedBy` dans le panneau ou `topBlockers` dans les stats — le motif exact y est toujours |
@@ -599,9 +622,13 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
   lieu d'un ticket de développement.
 - **L'intégration API a été validée sur la forme des données, pas sur les chemins.**
   Les réponses (champs, valeurs nulles, quota) ont été relevées sur l'API réelle et
-  reproduites dans les tests. L'adresse de base et les chemins REST sont des valeurs
-  par défaut plausibles mais non confrontées à la documentation : `npm run
-  whatnot:check` les vérifie en dix secondes, et tout se règle dans `.env`.
+  reproduites dans les tests. L'adresse de base est celle fournie par la boutique ; les
+  chemins des ressources en dessous (`/orders`, `/shipments`…) sont déduits du nom des
+  opérations et n'ont pas été confrontés à la documentation : `npm run whatnot:check`
+  les vérifie un par un en dix secondes.
+- **Deux comptes Whatnot.** Un relais sert un compte : celui de la clé. Pour un second
+  compte, lancez un second relais avec sa clé, son port (`SAV_PORT`) et son dossier de
+  données (`SAV_DATA_DIR`).
 - **Un lien client ↔ commande vaut pour un colis, pas pour toujours.** Faute
   d'identifiant acheteur dans l'API, rattacher une commande ne dit rien de la
   suivante du même client. L'export CSV, lui, couvre toutes les commandes qu'il
@@ -614,7 +641,7 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 ## Tests
 
 ```bash
-npm test    # 219 tests, ~2 s, aucun appel réseau
+npm test    # 227 tests, ~2 s, aucun appel réseau
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

@@ -10,16 +10,21 @@
  *
  * Un lien est une affirmation d'identite faite par un salarie : il est date,
  * journalise, et revocable.
+ *
+ * Le fichier ne contient aucun pseudo : chaque client y est designe par une
+ * empreinte (voir identity.js). On peut y lire « ce client a telle commande »,
+ * pas « Marie a telle commande ».
  */
 
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
-import { normalizeUsername } from './catalog.js';
+import { identityKey } from './identity.js';
 
 export class Links {
   /** @param {{dataDir: string, now?: () => number}} options */
   constructor({ dataDir, now = Date.now }) {
     this.file = path.join(dataDir, 'links.json');
+    this.dataDir = dataDir;
     this.now = now;
     /** @type {Map<string, {orderId: string, at: string, by: string}[]>} */
     this.byUser = new Map();
@@ -50,7 +55,7 @@ export class Links {
    * @returns {Promise<boolean>} false si le lien existait deja
    */
   async link(username, orderId, by = 'manual') {
-    const key = normalizeUsername(username);
+    const key = identityKey(username, this.dataDir);
     if (!key || !orderId) throw new Error('Pseudo et numero de commande requis');
     const entries = this.byUser.get(key) || [];
     if (entries.some((e) => e.orderId === String(orderId))) return false;
@@ -61,7 +66,7 @@ export class Links {
   }
 
   async unlink(username, orderId) {
-    const key = normalizeUsername(username);
+    const key = identityKey(username, this.dataDir);
     const entries = (this.byUser.get(key) || []).filter((e) => e.orderId !== String(orderId));
     if (entries.length) this.byUser.set(key, entries);
     else this.byUser.delete(key);
@@ -70,7 +75,7 @@ export class Links {
 
   /** @returns {string[]} identifiants de commande lies a ce pseudo */
   ordersFor(username) {
-    return (this.byUser.get(normalizeUsername(username)) || []).map((e) => e.orderId);
+    return (this.byUser.get(identityKey(username, this.dataDir)) || []).map((e) => e.orderId);
   }
 
   get size() {

@@ -8,9 +8,10 @@
  *
  * Deux faits de terrain structurent ce fichier :
  *  - `buyer` et `recipient` reviennent `null` avec les droits actuels de
- *    l'application. On les lit quand meme : le jour ou ils sont renseignes
- *    (permission ajoutee cote Whatnot), le rapprochement client <-> commande
- *    devient automatique sans changer une ligne.
+ *    l'application. S'ils sont un jour renseignes, on n'en retient QUE le
+ *    pseudo, le temps d'en calculer une empreinte (voir server/identity.js) :
+ *    regle de la boutique, aucune donnee acheteur — nom, adresse, e-mail —
+ *    n'est conservee ni ecrite dans un fichier.
  *  - on ne connait pas l'enumeration complete des statuts. L'etat d'avancement
  *    est donc deduit de faits robustes (date d'annulation, presence d'un numero
  *    de suivi), le libelle de statut ne servant que d'indice supplementaire.
@@ -27,14 +28,14 @@ export const FULFILLMENT = {
 
 // ------------------------------------------------------------ normalisation
 
-/** Identite d'un acheteur ou destinataire, quelle que soit la forme renvoyee. */
-export function normalizeParty(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const username = raw.username || raw.user_name || raw.handle || '';
-  const name = raw.display_name || raw.full_name || raw.name || '';
-  const id = raw.id !== undefined && raw.id !== null ? String(raw.id) : '';
-  if (!username && !name && !id) return null;
-  return { id, username: String(username), name: String(name) };
+/**
+ * Pseudo d'un acheteur, quelle que soit la forme renvoyee par l'API.
+ * C'est la seule chose qu'on lit d'un objet `buyer` : ni nom, ni adresse, ni
+ * e-mail ne sortent de cette fonction. Chaine vide si absent.
+ */
+export function buyerUsernameOf(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  return String(raw.username || raw.user_name || raw.handle || '');
 }
 
 export function normalizeOrder(raw) {
@@ -47,7 +48,6 @@ export function normalizeOrder(raw) {
     failureReason: raw.failure_reason || null,
     showId: raw.show_id || null,
     transactionType: raw.transaction_type || '',
-    buyer: normalizeParty(raw.buyer),
     totalAmount: total?.amount !== undefined ? Number(total.amount) : undefined,
     currency: total?.currency || '',
     createdAt: raw.created_at || '',
@@ -73,7 +73,6 @@ export function normalizeShipment(raw) {
     id: String(raw.id),
     url: raw.url || '',
     status: raw.status || '',
-    recipient: normalizeParty(raw.recipient),
     carrierCode: tracking.carrier || '',
     service: tracking.service || '',
     trackingCode: tracking.tracking_code || '',
@@ -167,7 +166,6 @@ export function buildOrderContext({ order, items = [], shipments = [], siblingOr
     cancelledAt: order.cancelledAt,
     items: titles.join(', '),
     itemTitles: items.map((i) => i.title).filter(Boolean),
-    buyer: order.buyer,
     siblingOrders,
     multipleShipments: shipments.length > 1,
     shipments: shipments.map((s) => ({
@@ -198,7 +196,6 @@ export function buildOrderContext({ order, items = [], shipments = [], siblingOr
     context.deliveryKind = serviceKind(shipment.service);
     context.deliveryMode = serviceLabel(shipment.service);
     context.requiredActions = shipment.requiredActions;
-    context.recipient = shipment.recipient;
 
     if (shipment.trackingCode) {
       context.trackingNumber = shipment.trackingCode;

@@ -16,6 +16,15 @@ const RULES = [
     // Filtre Luhn pour ne pas masquer un numero de suivi de 14 chiffres.
     guard: (match) => luhn(match.replace(/\D/g, '')),
   },
+  // Coordonnees personnelles : inutiles au triage, a ne jamais conserver.
+  { name: 'email', re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, replace: '[EMAIL_MASQUE]' },
+  // Telephones francais (06 12 34 56 78, +33 6 12…). Le motif exige un debut de
+  // mot : un numero de suivi comme 8J0157… n'est pas concerne.
+  {
+    name: 'phone',
+    re: /(?<![\dA-Za-z])(?:(?:\+|00)33[ .-]?|0)[1-9](?:[ .-]?\d{2}){4}(?!\d)/g,
+    replace: '[TELEPHONE_MASQUE]',
+  },
   { name: 'cvv', re: /\bcvv\s*:?\s*\d{3,4}\b/gi, replace: '[CVV_MASQUE]' },
   // Un IBAN fait 15 a 34 caracteres et ne se decoupe pas toujours en groupes de
   // 4 : on accepte donc un espacement libre apres les 4 premiers caracteres.

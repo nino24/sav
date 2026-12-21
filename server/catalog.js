@@ -30,7 +30,9 @@ import {
   fulfillmentOf,
   FULFILLMENT,
 } from '../core/order-context.js';
+import { buyerUsernameOf } from '../core/order-context.js';
 import { titleMatchScore } from '../core/references.js';
+import { identityKey, normalizeUsername } from './identity.js';
 
 const FILE_VERSION = 1;
 
@@ -47,6 +49,7 @@ export class Catalog {
    */
   constructor({ client, dataDir, timeZone = 'Europe/Paris', window = 500, requestBudget = 240, freshMs = 120000, now = Date.now }) {
     this.client = client;
+    this.dataDir = dataDir;
     this.file = path.join(dataDir, 'catalog.json');
     this.timeZone = timeZone;
     this.window = window;
@@ -139,13 +142,17 @@ export class Catalog {
       for (const raw of rawOrders) {
         const fresh = normalizeOrder(raw);
         const known = this.orders.get(fresh.id);
-        if (fresh.buyer) this.meta.buyerFieldSeen = true;
+        // De l'acheteur, on ne garde qu'une empreinte de son pseudo : assez
+        // pour reconnaitre ses commandes, rien qui dise qui il est.
+        const buyerKey = identityKey(buyerUsernameOf(raw.buyer), this.dataDir);
+        if (buyerKey) this.meta.buyerFieldSeen = true;
         this.putOrder({
           items: [],
           itemsSyncedAt: null,
           shipmentIds: [],
           ...known,
           ...fresh,
+          buyerKey: buyerKey || known?.buyerKey || '',
         });
         report.orders += 1;
       }
@@ -193,7 +200,9 @@ export class Catalog {
   upsertShipment(raw) {
     const fresh = normalizeShipment(raw);
     const known = this.shipments.get(fresh.id);
-    if (fresh.recipient) this.meta.recipientFieldSeen = true;
+    // Le destinataire (nom, adresse) n'est ni lu ni conserve : on note
+    // seulement que l'API le fournit.
+    if (raw.recipient) this.meta.recipientFieldSeen = true;
     const merged = { orderIds: [], joinedAtUpdate: null, ...known, ...fresh, syncedAt: this.now() };
     this.shipments.set(fresh.id, merged);
     return merged;
@@ -257,8 +266,15 @@ export class Catalog {
     if (known || !this.configured) return known;
     if (!/^[1-9]\d{0,18}$/.test(String(reference).trim())) return null;
     try {
-      const fresh = normalizeOrder(await this.client.getOrder(String(reference).trim()));
-      this.putOrder({ items: [], itemsSyncedAt: null, shipmentIds: [], ...fresh });
+      const raw = await this.client.getOrder(String(reference).trim());
+      const fresh = normalizeOrder(raw);
+      this.putOrder({
+        items: [],
+        itemsSyncedAt: null,
+        shipmentIds: [],
+        ...fresh,
+        buyerKey: identityKey(buyerUsernameOf(raw.buyer), this.dataDir),
+      });
       return this.orders.get(fresh.id);
     } catch (err) {
       if (err.status === 404) return null;
@@ -268,11 +284,9 @@ export class Catalog {
 
   /** Commandes dont l'acheteur porte ce pseudo — vide tant que l'API masque `buyer`. */
   ordersForBuyer(username) {
-    const key = normalizeUsername(username);
+    const key = identityKey(username, this.dataDir);
     if (!key) return [];
-    return [...this.orders.values()]
-      .filter((o) => normalizeUsername(o.buyer?.username) === key)
-      .sort(byNewest);
+    return [...this.orders.values()].filter((o) => o.buyerKey === key).sort(byNewest);
   }
 
   /** Autres commandes voyageant dans les memes colis. */
@@ -423,12 +437,8 @@ export class Catalog {
   }
 }
 
-export function normalizeUsername(name) {
-  return String(name ?? '').trim().replace(/^@/, '').toLowerCase();
-}
-
 function byNewest(a, b) {
   return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
 }
 
-export { FULFILLMENT };
+export { FULFILLMENT, normalizeUsername };

@@ -268,8 +268,9 @@ export function makeFetch({
       return json({ message: 'unavailable' }, failStatus);
     }
 
-    // Les tests n'imposent pas de prefixe : on retire un eventuel /v1.
-    const p = url.pathname.replace(/^\/v\d+/, '');
+    // Les tests n'imposent pas de prefixe : on retire tout ce qui precede la
+    // version (/v1, /seller-api/rest/v2…).
+    const p = url.pathname.replace(/^.*?\/v\d+(?=\/)/, '');
     const limit = Number(url.searchParams.get('limit')) || 10;
     const cursor = url.searchParams.get('cursor');
 

@@ -21,6 +21,8 @@ import { Catalog } from './catalog.js';
 import { Links } from './links.js';
 import { resolveOrder } from './resolve.js';
 import { ReplyStore } from './replies.js';
+import { identityKey } from './identity.js';
+import { redact } from '../core/redact.js';
 import { VARIABLES, renderLibrary, renderTemplate, validateTemplate } from '../core/replies.js';
 import { buildValues } from '../core/templates.js';
 import { classify, RefusalError } from './anthropic.js';
@@ -87,9 +89,9 @@ server.listen(config.port, HOST, () => {
   console.log(`[sav] jeton d'acces  : ${config.token}`);
   console.log('[sav] Copiez ce jeton dans les options de l\'extension Chrome.');
   if (catalog.configured) {
-    console.log(`[sav] API Whatnot : jeton present, synchronisation toutes les ${config.whatnotSyncMinutes} min`);
+    console.log(`[sav] API Whatnot : cle presente (lecture seule), synchronisation toutes les ${config.whatnotSyncMinutes} min`);
   } else {
-    console.log('[sav] API Whatnot : WHATNOT_API_TOKEN absent, contexte commande lu dans data/orders.csv uniquement');
+    console.log('[sav] API Whatnot : WHATNOT_API_KEY absente, contexte commande lu dans data/orders.csv uniquement');
   }
   startCatalogSync();
   if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
@@ -152,7 +154,7 @@ async function handle(req, res) {
         type: 'link',
         at: new Date().toISOString(),
         action: 'unlink',
-        customerName: body.customerName,
+        customerKey: customerKey(body.customerName),
         orderId: String(body.reference || ''),
       });
       return send(res, 200, { ok: true });
@@ -313,8 +315,10 @@ async function triage(req, res, current) {
     decisionId,
     at: new Date(nowMs).toISOString(),
     threadId,
-    customerName: thread.customerName,
-    lastCustomerMessage: truncate(thread.lastCustomerMessage, 500),
+    // Le journal dit « le meme client », jamais son pseudo ; l'extrait du
+    // message est masque (e-mail, telephone, moyens de paiement).
+    customerKey: customerKey(thread.customerName),
+    lastCustomerMessage: truncate(redact(thread.lastCustomerMessage).text, 500),
     ...summarizeDecision(decision),
     classification: classified.classification,
     order: auditOrder(order),
@@ -410,6 +414,11 @@ async function resolveSafely(query) {
   }
 }
 
+/** Empreinte d'un client pour le journal (voir identity.js). */
+function customerKey(name) {
+  return identityKey(name, configStore.DATA_DIR);
+}
+
 /** Trace d'audit du rapprochement : quelle commande, et sur quelle base. */
 function auditOrder(order) {
   return {
@@ -466,7 +475,7 @@ async function linkOrder(req, res) {
   if (!catalog.configured && catalog.orders.size === 0) {
     return send(res, 409, {
       error: 'whatnot_not_configured',
-      message: 'API Whatnot non configuree : renseignez WHATNOT_API_TOKEN dans .env',
+      message: 'API Whatnot non configuree : definissez la variable d\'environnement WHATNOT_API_KEY',
     });
   }
 
@@ -489,7 +498,7 @@ async function linkOrder(req, res) {
     type: 'link',
     at: new Date().toISOString(),
     action: created ? 'link' : 'link_exists',
-    customerName,
+    customerKey: customerKey(customerName),
     orderId: order.id,
   });
   return send(res, 200, {
@@ -527,7 +536,7 @@ async function outcome(req, res) {
     action: stashed.action,
     intent: stashed.intent,
     status,
-    sentText: body.sentText ? truncate(body.sentText, 2000) : undefined,
+    sentText: body.sentText ? truncate(redact(body.sentText).text, 2000) : undefined,
     // Reponse enregistree choisie par le salarie (ou 'ai' pour la redaction
     // du modele) : c'est ce qui dira quels textes servent vraiment.
     replyId: body.replyId ? String(body.replyId).slice(0, 80) : undefined,

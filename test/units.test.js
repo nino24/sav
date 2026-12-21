@@ -300,7 +300,7 @@ import {
   serviceLabel,
 } from '../core/carriers.js';
 import {
-  normalizeParty,
+  buyerUsernameOf,
   normalizeOrder,
   normalizeShipment,
   slugFromUrl,
@@ -359,11 +359,24 @@ test('transporteurs : nature du service de livraison', () => {
   assert.equal(serviceLabel(''), '');
 });
 
-test('contexte : identite lue quelle que soit la forme renvoyee', () => {
-  assert.equal(normalizeParty(null), null);
-  assert.equal(normalizeParty({}), null);
-  assert.deepEqual(normalizeParty({ id: 7, username: 'marie' }), { id: '7', username: 'marie', name: '' });
-  assert.equal(normalizeParty({ display_name: 'Marie L.' }).name, 'Marie L.');
+test('contexte : d\'un acheteur, seul le pseudo est lu', () => {
+  assert.equal(buyerUsernameOf(null), '');
+  assert.equal(buyerUsernameOf({}), '');
+  assert.equal(buyerUsernameOf({ id: 7, username: 'marie' }), 'marie');
+  // Nom, adresse, e-mail : jamais extraits.
+  assert.equal(buyerUsernameOf({ display_name: 'Marie L.', email: 'm@x.fr', address: '1 rue X' }), '');
+});
+
+test('contexte : aucune donnee acheteur dans une commande ou un colis normalises', () => {
+  const buyer = { id: 7, username: 'marie', display_name: 'Marie L.', email: 'marie@exemple.fr' };
+  const recipient = { full_name: 'Marie Lecoq', address: { line1: '12 rue des Lilas', city: 'Lyon' } };
+  const order = normalizeOrder({ id: '1', buyer, amounts: {} });
+  const shipment = normalizeShipment({ id: '2', recipient, tracking: {} });
+  const context = buildOrderContext({ order, shipments: [shipment] });
+  for (const value of [order, shipment, context]) {
+    const dump = JSON.stringify(value);
+    assert.doesNotMatch(dump, /marie|Lecoq|Lilas|Lyon|exemple\.fr/i);
+  }
 });
 
 test('contexte : normalisation d\'une commande et d\'un colis reels', () => {
@@ -378,7 +391,7 @@ test('contexte : normalisation d\'une commande et d\'un colis reels', () => {
   });
   assert.equal(order.slug, 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7H');
   assert.equal(order.totalAmount, 4);
-  assert.equal(order.buyer, null);
+  assert.equal('buyer' in order, false);
 
   const shipment = normalizeShipment({
     id: '44000001',

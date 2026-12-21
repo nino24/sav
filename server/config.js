@@ -216,7 +216,11 @@ function randomToken() {
 
 /**
  * Reglages de connexion a l'API Whatnot, lus dans l'environnement uniquement.
- * Le jeton donne acces aux commandes de la boutique : il reste dans .env.
+ *
+ * La cle (droits de LECTURE seulement, creee dans le tableau de bord
+ * developpeur Whatnot) se passe par la variable d'environnement
+ * WHATNOT_API_KEY, definie dans le shell ou le gestionnaire de services qui
+ * lance le relais — jamais dans un fichier du projet, .env compris.
  */
 export function whatnotEnv(env = process.env) {
   let paths = {};
@@ -228,7 +232,7 @@ export function whatnotEnv(env = process.env) {
     }
   }
   return {
-    token: env.WHATNOT_API_TOKEN || '',
+    token: env.WHATNOT_API_KEY || env.WHATNOT_API_TOKEN || '',
     baseUrl: env.WHATNOT_API_BASE_URL || undefined,
     authHeader: env.WHATNOT_API_AUTH_HEADER || undefined,
     // Chaine vide = jeton envoye nu, sans prefixe « Bearer ».

@@ -548,3 +548,85 @@ test('rapprochement : sans jeton API, repli sur l\'export CSV seul', async () =>
   assert.equal(order.reference, 'WN-1');
   assert.equal(order.matchedBy, 'csv');
 });
+
+// ================================================= regles de la boutique
+
+import { readFile, readdir } from 'node:fs/promises';
+import { DEFAULT_BASE_URL } from '../server/whatnot.js';
+import { whatnotEnv } from '../server/config.js';
+import { identityKey } from '../server/identity.js';
+import { redact } from '../core/redact.js';
+
+test('lecture seule : toute methode autre que GET est refusee sans appel reseau', async () => {
+  const { client, log } = makeClient();
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'post']) {
+    await assert.rejects(() => client.request('/orders/1', { method }), /Lecture seule/);
+  }
+  assert.equal(log.length, 0);
+});
+
+test('lecture seule : le client n\'expose aucune operation d\'ecriture', () => {
+  const methods = Object.getOwnPropertyNames(WhatnotClient.prototype);
+  const writes = methods.filter((m) => /^(create|update|delete|cancel|add|set|adjust|generate|request[A-Z])/.test(m));
+  assert.deepEqual(writes, []);
+});
+
+test('lecture seule : chaque appel reellement emis est un GET', async () => {
+  const { catalog, log } = await makeCatalog();
+  await catalog.sync();
+  await catalog.ensureDetails('1668280000');
+  assert.ok(log.length > 5);
+  assert.ok(log.every((entry) => entry.init.method === 'GET' && entry.init.body === undefined));
+});
+
+test('connexion : adresse REST v2 par defaut, cle lue dans WHATNOT_API_KEY', () => {
+  assert.equal(DEFAULT_BASE_URL, 'https://api.whatnot.com/seller-api/rest/v2');
+  assert.equal(whatnotEnv({ WHATNOT_API_KEY: 'k' }).token, 'k');
+  assert.equal(whatnotEnv({}).token, '');
+});
+
+test('donnees acheteur : rien n\'est ecrit sur disque, meme si l\'API en renvoie', async () => {
+  const data = dataset();
+  // L'API se met a tout renvoyer : pseudo, nom, e-mail, adresse.
+  for (const order of data.orders) {
+    order.buyer = { id: '77', username: 'marie_lecoq', display_name: 'Marie Lecoq', email: 'marie@exemple.fr' };
+  }
+  for (const shipment of Object.values(data.shipments)) {
+    shipment.recipient = { full_name: 'Marie Lecoq', address: { line1: '12 rue des Lilas', city: 'Lyon', postal_code: '69003' }, phone: '0612345678' };
+  }
+  const { catalog } = await makeCatalog({ data });
+  await catalog.sync();
+  const links = new Links({ dataDir: path.dirname(catalog.file) });
+  await links.link('marie_lecoq', '1668280000');
+
+  // Le rapprochement fonctionne toujours…
+  assert.equal(catalog.ordersForBuyer('@Marie_Lecoq').length, data.orders.length);
+  assert.deepEqual(links.ordersFor('MARIE_LECOQ'), ['1668280000']);
+
+  // …et aucun fichier ne contient la moindre donnee acheteur.
+  const dir = path.dirname(catalog.file);
+  for (const file of await readdir(dir)) {
+    const content = await readFile(path.join(dir, file), 'utf8');
+    assert.doesNotMatch(content, /marie|lecoq|lilas|lyon|69003|exemple\.fr|0612345678/i, `donnee acheteur dans ${file}`);
+  }
+  // Ni le contexte servi au SAV.
+  assert.doesNotMatch(JSON.stringify(catalog.contextFor('1668280000')), /marie|lecoq|lilas/i);
+});
+
+test('empreinte : stable, insensible a la casse et au @, propre a l\'installation', async () => {
+  const a = await tempDir();
+  const b = await tempDir();
+  assert.equal(identityKey('@Marie_Lecoq', a), identityKey('marie_lecoq', a));
+  assert.notEqual(identityKey('marie_lecoq', a), identityKey('paul', a));
+  assert.notEqual(identityKey('marie_lecoq', a), identityKey('marie_lecoq', b)); // sel different
+  assert.equal(identityKey('', a), '');
+  assert.doesNotMatch(identityKey('marie_lecoq', a), /marie/);
+});
+
+test('masquage : e-mail et telephone retires, numeros de suivi et de commande conserves', () => {
+  const { text, redacted } = redact('Ecrivez-moi a marie.lecoq@exemple.fr ou au 06 12 34 56 78 / +33 6 12 34 56 78');
+  assert.doesNotMatch(text, /exemple\.fr|12 34 56 78/);
+  assert.ok(redacted.includes('email') && redacted.includes('phone'));
+  const kept = 'Suivi 8J01234567890, commande 1700000002, colis 31234567';
+  assert.equal(redact(kept).text, kept);
+});

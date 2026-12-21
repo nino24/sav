@@ -3,7 +3,7 @@
  * Faux serveur Whatnot, pour essayer le relais sans jeton reel.
  *
  *   node test/fixtures/mock-server.js            # ecoute sur 127.0.0.1:8799
- *   WHATNOT_API_BASE_URL=http://127.0.0.1:8799/v1 WHATNOT_API_TOKEN=test npm start
+ *   WHATNOT_API_BASE_URL=http://127.0.0.1:8799/seller-api/rest/v2 WHATNOT_API_KEY=test npm start
  *
  * Il sert les memes charges utiles que les tests (voir whatnot-api.js), y
  * compris `buyer: null` et l'en-tete de quota a 2 requetes par seconde.
@@ -29,5 +29,5 @@ createServer(async (req, res) => {
   });
   res.end(await response.text());
 }).listen(port, '127.0.0.1', () => {
-  console.log(`[mock] faux API Whatnot sur http://127.0.0.1:${port}/v1`);
+  console.log(`[mock] faux API Whatnot sur http://127.0.0.1:${port}/seller-api/rest/v2`);
 });
