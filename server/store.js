@@ -192,6 +192,7 @@ export async function stats() {
   let sent = 0;
   let cancelled = 0;
   let edited = 0;
+  const byReply = {};
 
   for (const e of entries) {
     if (e.type === 'decision') {
@@ -205,6 +206,11 @@ export async function stats() {
       if (e.status === 'sent') sent += 1;
       if (e.status === 'cancelled') cancelled += 1;
       if (e.status === 'sent_edited') edited += 1;
+      // Usage de la bibliotheque : envoyee telle quelle, ou retouchee avant.
+      if (e.replyId && (e.status === 'sent' || e.status === 'sent_edited')) {
+        byReply[e.replyId] = byReply[e.replyId] || { sent: 0, edited: 0 };
+        byReply[e.replyId][e.status === 'sent' ? 'sent' : 'edited'] += 1;
+      }
     }
   }
 
@@ -219,6 +225,11 @@ export async function stats() {
       .slice(0, 10)
       .map(([id, count]) => ({ id, count })),
     outcomes: { sent, cancelled, edited },
+    // Une reponse souvent retouchee avant envoi est un texte a revoir.
+    topReplies: Object.entries(byReply)
+      .map(([id, n]) => ({ id, count: n.sent + n.edited, edited: n.edited }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10),
   };
 }
 

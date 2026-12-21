@@ -9,6 +9,7 @@ import { normalize, OUTPUT_SCHEMA, systemPrompt, userMessage } from '../core/cla
 import { INTENT_KEYS, INTENTS, AUTO_SENDABLE, missingContext, ROUTE } from '../core/intents.js';
 import { hourInTimeZone, containsMoneyOrLegal, containsAbuse } from '../core/guardrails.js';
 import { parseCsv, resolveMapping, trackingUrlFor } from '../server/orders.js';
+import { DEFAULT_REPLIES } from '../core/replies.js';
 
 // ------------------------------------------------------------- gabarits
 
@@ -27,9 +28,12 @@ test('render substitue et nettoie les espaces', () => {
   assert.equal(render('Suivi : {{n}}', { n: '  ABC  ' }), 'Suivi : ABC');
 });
 
-test('chaque gabarit AUTO existe en francais', () => {
+test('chaque intention AUTO a une reponse enregistree en francais', () => {
+  // Sans texte, une intention de la liste blanche tomberait toujours en
+  // « reponse automatique impossible ».
   for (const intent of AUTO_SENDABLE) {
-    assert.ok(TEMPLATES[intent]?.fr, `gabarit fr manquant pour ${intent}`);
+    const reply = DEFAULT_REPLIES.find((r) => r.intents.includes(intent));
+    assert.ok(reply?.body?.fr, `reponse fr manquante pour ${intent}`);
   }
 });
 
@@ -45,6 +49,11 @@ test('les placeholders des gabarits sont tous alimentes par buildValues', () => 
     'shipByDate',
     'orderRef',
     'nextShowLabel',
+    'items',
+    'parcelItems',
+    'deliveryMode',
+    'returnPolicy',
+    'shippingSla',
   ]);
   for (const [intent, byLang] of Object.entries(TEMPLATES)) {
     for (const [lang, template] of Object.entries(byLang)) {
@@ -60,7 +69,7 @@ test('les champs `requires` d\'une intention couvrent les placeholders de son ga
   // la dependance, ce qui produirait un plantage de rendu au lieu d'un blocage
   // propre par le garde-fou missing_context.
   const contextDriven = { carrier: 1, trackingNumber: 1, trackingUrl: 1, shipByDate: 1 };
-  for (const intent of AUTO_SENDABLE) {
+  for (const intent of AUTO_SENDABLE.filter((i) => TEMPLATES[i])) {
     const declared = new Set(INTENTS[intent].requires);
     for (const key of placeholdersOf(TEMPLATES[intent].fr)) {
       if (key in contextDriven) {
@@ -454,7 +463,7 @@ test('references : ressemblance entre un titre d\'article et un message', () => 
 
 test('gabarits : phrase d\'expedition selon le mode de livraison et la langue', () => {
   assert.match(shippedLine('pickup_point', 'fr'), /point relais/);
-  assert.match(shippedLine('home', 'fr'), /domicile/);
+  assert.match(shippedLine('home', 'fr'), /à domicile/);
   assert.equal(shippedLine('', 'fr'), 'Votre commande est bien partie.');
   assert.match(shippedLine('pickup_point', 'en'), /pickup point/);
   assert.equal(shippedLine(undefined, 'en'), 'Your order has shipped.');

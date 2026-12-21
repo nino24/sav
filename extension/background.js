@@ -52,7 +52,12 @@ async function relay(path, { method = 'GET', body } = {}) {
     const text = await response.text();
     const data = text ? JSON.parse(text) : {};
     if (!response.ok) {
-      return { ok: false, error: data.message || `HTTP ${response.status}`, status: response.status };
+      return {
+        ok: false,
+        error: data.message || `HTTP ${response.status}`,
+        status: response.status,
+        problems: data.problems,
+      };
     }
     return { ok: true, data };
   } catch (err) {
@@ -70,6 +75,10 @@ const HANDLERS = {
   outcome: (payload) => relay('/v1/outcome', { method: 'POST', body: payload }),
   link: (payload) => relay('/v1/link', { method: 'POST', body: payload }),
   whatnot: () => relay('/v1/whatnot'),
+  replies: () => relay('/v1/replies'),
+  saveReply: (payload) => relay('/v1/replies', { method: 'POST', body: payload }),
+  deleteReply: (payload) => relay('/v1/replies/delete', { method: 'POST', body: payload }),
+  previewReply: (payload) => relay('/v1/replies/preview', { method: 'POST', body: payload }),
   stats: () => relay('/v1/stats'),
   audit: () => relay('/v1/audit?limit=50'),
 };

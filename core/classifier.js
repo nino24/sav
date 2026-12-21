@@ -128,6 +128,8 @@ Regles de classement :
 - Si plusieurs demandes coexistent, retiens la plus engageante financierement et mets isMultiIntent a true.
 - Une question sur « ou est mon colis » est order_status ; « quand part mon colis » est shipping_delay.
 - Un colis annonce livre mais absent est item_not_received, pas order_status.
+- Un colis recu dans lequel il MANQUE un ou plusieurs produits est missing_item ; item_not_received est reserve au colis entier jamais recu.
+- Un produit recu a la place d'un autre est not_as_described.
 - Toute demande d'argent, meme polie, met containsMoneyRequest a true.
 - confidence reflete ton incertitude reelle : sous 0.85, la demande partira en relecture humaine, ce qui est le comportement souhaite en cas de doute.
 

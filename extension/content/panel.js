@@ -12,7 +12,7 @@
 (() => {
   const ACTION_LABELS = {
     auto_send: { text: 'Envoi automatique', cls: 'sav-badge-auto' },
-    draft: { text: 'A valider', cls: 'sav-badge-draft' },
+    draft: { text: 'À valider', cls: 'sav-badge-draft' },
     escalate: { text: 'Escalade', cls: 'sav-badge-escalate' },
   };
 
@@ -60,14 +60,14 @@
     });
 
     els.statusDot = h('span', { class: 'sav-dot sav-dot-unknown' });
-    els.statusText = h('span', { class: 'sav-status-text', text: 'Relais non contacte' });
+    els.statusText = h('span', { class: 'sav-status-text', text: 'Relais non contacté' });
 
     const header = h('div', { class: 'sav-header' }, [
       els.statusDot,
       els.statusText,
       h('button', {
         class: 'sav-icon-btn',
-        title: 'Reduire',
+        title: 'Réduire',
         text: '×',
         onclick: () => root.classList.add('sav-collapsed'),
       }),
@@ -176,7 +176,7 @@
             text:
               decision.action === 'escalate'
                 ? 'Motifs d\'escalade'
-                : 'Pourquoi cette reponse n\'est pas envoyee seule',
+                : 'Pourquoi cette réponse n\'est pas envoyée seule',
           }),
           h(
             'ul',
@@ -190,7 +190,7 @@
     if (decision.missingInformation?.length) {
       nodes.push(
         h('div', { class: 'sav-missing' }, [
-          h('div', { class: 'sav-reasons-title', text: 'Informations a recuperer' }),
+          h('div', { class: 'sav-reasons-title', text: 'Informations à récupérer' }),
           h(
             'ul',
             {},
@@ -200,10 +200,65 @@
       );
     }
 
+    // ---- reponse : bibliotheque de reponses enregistrees + redaction du modele
+    const library = decision.library || [];
+    const options = library.map((entry) => ({ ...entry, kind: 'library' }));
+    if (decision.aiDraft) {
+      options.push({ id: 'ai', title: 'Rédaction IA (à relire)', text: decision.aiDraft, missing: [], kind: 'ai' });
+    }
+
     const initialText = decision.reply?.text || decision.draft || '';
+    const initialId =
+      decision.reply?.id || decision.replyId || (decision.draftSource === 'ai' ? 'ai' : '');
+    // Etat de la reponse affichee : sert a dire au journal quel texte a servi et
+    // s'il a ete retouche.
+    const current = { id: initialId, original: initialText };
+
     els.textarea = h('textarea', { class: 'sav-textarea', rows: '10' });
     els.textarea.value = initialText;
-    nodes.push(els.textarea);
+    const gapNote = h('div', { class: 'sav-gap-note' });
+
+    const refreshGaps = () => {
+      const gaps = [...els.textarea.value.matchAll(/\[([^\[\]\n]{1,60}) \?\]/g)].map((m) => m[1]);
+      gapNote.textContent = gaps.length ? `À compléter avant envoi : ${[...new Set(gaps)].join(', ')}` : '';
+      gapNote.style.display = gaps.length ? '' : 'none';
+    };
+    els.textarea.addEventListener('input', refreshGaps);
+
+    if (options.length) {
+      const select = h('select', { class: 'sav-select', title: 'Réponses enregistrées' });
+      if (!options.some((o) => o.id === initialId)) {
+        select.appendChild(h('option', { value: '', text: initialText ? 'Réponse proposée' : 'Choisir une réponse…' }));
+      }
+      for (const option of options) {
+        const label = `${option.suggested ? '★ ' : ''}${option.title}`;
+        select.appendChild(h('option', { value: option.id, text: label }));
+      }
+      select.value = options.some((o) => o.id === initialId) ? initialId : '';
+      select.addEventListener('change', () => {
+        const chosen = options.find((o) => o.id === select.value);
+        if (!chosen) return;
+        // Choisir une autre reponse pendant le compte a rebours l'interrompt :
+        // ce qui partirait ne serait plus ce que la politique a valide.
+        if (countdownTimer) {
+          clearCountdown();
+          handlers.onCancel?.({ keepPanel: true });
+        }
+        els.textarea.value = chosen.text;
+        current.id = chosen.id;
+        current.original = chosen.text;
+        refreshGaps();
+      });
+      nodes.push(
+        h('div', { class: 'sav-reply-picker' }, [
+          h('span', { class: 'sav-reasons-title', text: 'Réponse' }),
+          select,
+        ]),
+      );
+    }
+
+    nodes.push(els.textarea, gapNote);
+    const send = () => handlers.onSend?.(els.textarea.value, current.original, current.id);
 
     if (decision.action === 'auto_send' && decision.autoSendDelayMs > 0) {
       els.countdown = h('div', { class: 'sav-countdown' }, [
@@ -226,26 +281,27 @@
             text: 'Envoyer maintenant',
             onclick: () => {
               clearCountdown();
-              handlers.onSend?.(els.textarea.value, initialText);
+              send();
             },
           }),
         ]),
       );
     } else {
+      const nothing = !initialText && options.length === 0;
       nodes.push(
         h('div', { class: 'sav-actions' }, [
           h('button', {
             class: 'sav-btn sav-btn-primary',
-            text: initialText ? 'Envoyer' : 'Rien a envoyer',
-            disabled: initialText ? null : 'disabled',
-            onclick: () => handlers.onSend?.(els.textarea.value, initialText),
+            text: nothing ? 'Rien à envoyer' : 'Envoyer',
+            disabled: nothing ? 'disabled' : null,
+            onclick: send,
           }),
           h('button', {
             class: 'sav-btn',
             text: 'Copier',
             onclick: async () => {
               await navigator.clipboard.writeText(els.textarea.value);
-              flash('Copie dans le presse-papier');
+              flash('Copié dans le presse-papier');
             },
           }),
           h('button', {
@@ -257,6 +313,7 @@
       );
     }
 
+    refreshGaps();
     els.body.replaceChildren(...nodes.filter(Boolean));
     expand();
   }
@@ -306,14 +363,14 @@
       h('li', { class: ok ? 'sav-ok' : 'sav-ko', text: `${ok ? '✓' : '✗'} ${key}` }),
     );
     els.body.replaceChildren(
-      h('div', { class: 'sav-reasons-title', text: 'Elements detectes dans la page' }),
+      h('div', { class: 'sav-reasons-title', text: 'Éléments détectés dans la page' }),
       h('ul', { class: 'sav-health' }, rows),
-      h('p', { class: 'sav-muted', text: `Detection de l'auteur : ${report.authorDetection}` }),
+      h('p', { class: 'sav-muted', text: `Détection de l'auteur : ${report.authorDetection}` }),
       report.ok
-        ? h('p', { class: 'sav-ok', text: 'L\'adaptateur peut lire et repondre.' })
+        ? h('p', { class: 'sav-ok', text: 'L\'adaptateur peut lire et répondre.' })
         : h('p', {
             class: 'sav-ko',
-            text: 'Elements manquants : lancez « Calibrer l\'interface ».',
+            text: 'Éléments manquants : lancez « Calibrer l\'interface ».',
           }),
     );
     expand();
@@ -327,7 +384,7 @@
       h('p', { text: instruction }),
       h('p', {
         class: 'sav-muted',
-        text: 'Cliquez sur l\'element dans la page. Echap pour passer cette etape.',
+        text: 'Cliquez sur l\'élément dans la page. Échap pour passer cette étape.',
       }),
       h('button', { class: 'sav-btn sav-btn-ghost', text: 'Passer', onclick: onSkip }),
     );
@@ -335,17 +392,17 @@
   }
 
   const FULFILLMENT_LABELS = {
-    pending: 'En preparation',
-    shipped: 'Expediee',
-    delivered: 'Livree',
-    cancelled: 'Annulee',
+    pending: 'En préparation',
+    shipped: 'Expédiée',
+    delivered: 'Livrée',
+    cancelled: 'Annulée',
   };
 
   const MATCH_LABELS = {
-    buyer: 'acheteur identifie par Whatnot',
-    link: 'rattachee par un salarie',
-    csv: 'identifiee par l\'export',
-    reference: 'numero cite par le client',
+    buyer: 'acheteur identifié par Whatnot',
+    link: 'rattachée par un salarié',
+    csv: 'identifiée par l\'export',
+    reference: 'numéro cité par le client',
   };
 
   /** Fiche d'une commande : ce qu'elle contient, ou elle en est, son suivi. */
@@ -377,13 +434,13 @@
           ]),
         );
       } else if (order.shipByDate) {
-        lines.push(h('div', { class: 'sav-order-line', text: `A expedier au plus tard ${order.shipByDate}` }));
+        lines.push(h('div', { class: 'sav-order-line', text: `À expédier au plus tard ${order.shipByDate}` }));
       }
       if (order.siblingOrders > 0) {
         lines.push(
           h('div', {
             class: 'sav-order-line sav-muted',
-            text: `Colis regroupe avec ${order.siblingOrders} autre(s) commande(s)`,
+            text: `Colis regroupé avec ${order.siblingOrders} autre(s) commande(s)`,
           }),
         );
       }
@@ -408,7 +465,7 @@
         // client sur cette commande pourront etre traites seuls.
         wrap.appendChild(
           h('div', { class: 'sav-order-confirm' }, [
-            h('span', { text: 'Commande trouvee par le numero cite. Est-ce bien celle de ce client ?' }),
+            h('span', { text: 'Commande trouvée par le numéro cité. Est-ce bien celle de ce client ?' }),
             h('button', {
               class: 'sav-btn sav-btn-small',
               text: 'Oui, la rattacher',
@@ -430,7 +487,7 @@
     const candidates = (decision.candidates || []).filter(Boolean);
     if (candidates.length) {
       wrap.appendChild(
-        h('div', { class: 'sav-reasons-title', text: 'Commandes qui ressemblent a ce que decrit le client' }),
+        h('div', { class: 'sav-reasons-title', text: 'Commandes qui ressemblent à ce que décrit le client' }),
       );
       for (const candidate of candidates) {
         wrap.appendChild(
@@ -468,7 +525,7 @@
       wrap.appendChild(
         h('div', {
           class: 'sav-muted sav-order-origin',
-          text: 'Aucune commande rattachee a ce client pour l\'instant.',
+          text: 'Aucune commande rattachée à ce client pour l\'instant.',
         }),
       );
     }

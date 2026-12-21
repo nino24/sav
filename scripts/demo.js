@@ -20,6 +20,7 @@ import { WhatnotClient } from '../server/whatnot.js';
 import { Catalog } from '../server/catalog.js';
 import { Links } from '../server/links.js';
 import { resolveOrder } from '../server/resolve.js';
+import { ReplyStore } from '../server/replies.js';
 import { decide } from '../core/policy.js';
 
 try {
@@ -46,6 +47,7 @@ function parseArgs(argv) {
 
 let catalog;
 let links;
+let replyStore;
 
 async function runScenario({ label, customerName, messages, order: providedOrder }, config) {
   const thread = {
@@ -75,7 +77,7 @@ async function runScenario({ label, customerName, messages, order: providedOrder
     thread,
     order,
     counters: { autoSentThisHour: 0 },
-    config,
+    config: { ...config, replies: replyStore.library() },
     nowMs: Date.now(),
   });
 
@@ -118,7 +120,12 @@ async function runScenario({ label, customerName, messages, order: providedOrder
 
   const text = decision.reply?.text || decision.draft;
   if (text) {
-    console.log(`\n${decision.reply ? 'Reponse (gabarit, envoyable seule)' : 'Brouillon (a relire)'} :`);
+    const origin = decision.reply
+      ? `Réponse enregistrée « ${decision.reply.id} », envoyable seule`
+      : decision.draftSource === 'library'
+        ? `Brouillon tiré de la réponse enregistrée « ${decision.replyId} »`
+        : 'Brouillon rédigé par le modèle (à relire)';
+    console.log(`\n${origin} :`);
     console.log(indent(text));
   }
   console.log(
@@ -160,8 +167,10 @@ async function main() {
     requestBudget: config.whatnotRequestBudget,
   });
   links = new Links({ dataDir: configStore.DATA_DIR });
+  replyStore = new ReplyStore({ dataDir: configStore.DATA_DIR });
   await catalog.load();
   await links.load();
+  await replyStore.load();
   if (catalog.configured) {
     process.stdout.write('Synchronisation du catalogue Whatnot… ');
     const report = await catalog.sync();

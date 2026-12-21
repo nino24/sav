@@ -119,7 +119,7 @@ test('contexte incomplet : pas de numero de suivi -> brouillon', () => {
   const decision = run({ order: { trackingNumber: '' } });
   assert.equal(decision.action, ACTION.DRAFT);
   assert.ok(decision.blockedBy.includes('missing_context'));
-  assert.ok(decision.missingInformation.includes('numero de suivi'));
+  assert.ok(decision.missingInformation.includes('numéro de suivi'));
 });
 
 test('confiance insuffisante -> brouillon', () => {
@@ -372,7 +372,7 @@ test('API : commande verifiee et expediee -> envoi automatique avec le mode de l
 
 test('API : livraison a domicile -> formulation adaptee', () => {
   const decision = runApi({ deliveryKind: 'home' });
-  assert.match(decision.reply.text, /en livraison a domicile/);
+  assert.match(decision.reply.text, /en livraison à domicile/);
 });
 
 test('API : mode de livraison inconnu -> phrase neutre, pas de trou', () => {

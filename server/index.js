@@ -20,6 +20,9 @@ import { WhatnotClient } from './whatnot.js';
 import { Catalog } from './catalog.js';
 import { Links } from './links.js';
 import { resolveOrder } from './resolve.js';
+import { ReplyStore } from './replies.js';
+import { VARIABLES, renderLibrary, renderTemplate, validateTemplate } from '../core/replies.js';
+import { buildValues } from '../core/templates.js';
 import { classify, RefusalError } from './anthropic.js';
 import { decide, ACTION } from '../core/policy.js';
 import { INTENTS, AUTO_SENDABLE } from '../core/intents.js';
@@ -49,8 +52,10 @@ const catalog = new Catalog({
   requestBudget: config.whatnotRequestBudget,
 });
 const links = new Links({ dataDir: configStore.DATA_DIR });
+const replies = new ReplyStore({ dataDir: configStore.DATA_DIR });
 await catalog.load();
 await links.load();
+await replies.load();
 
 function startCatalogSync() {
   if (!catalog.configured) return;
@@ -152,6 +157,29 @@ async function handle(req, res) {
       });
       return send(res, 200, { ok: true });
     }
+    case 'GET /v1/replies':
+      // Bibliotheque de reponses + ce qu'il faut a l'editeur des options.
+      return send(res, 200, {
+        replies: replies.library(),
+        variables: VARIABLES,
+        intents: Object.fromEntries(Object.entries(INTENTS).map(([key, meta]) => [key, meta.label])),
+      });
+    case 'POST /v1/replies':
+      return saveReply(req, res);
+    case 'POST /v1/replies/delete': {
+      const body = await readJson(req);
+      const outcomeOfRemoval = await replies.remove(String(body.id || ''));
+      if (outcomeOfRemoval === 'not_found') {
+        return send(res, 404, {
+          error: 'not_found',
+          message: 'Cette réponse est une réponse par défaut non modifiée : elle ne peut pas être supprimée',
+        });
+      }
+      await store.record({ type: 'reply_change', at: new Date().toISOString(), action: outcomeOfRemoval, replyId: body.id });
+      return send(res, 200, { ok: true, result: outcomeOfRemoval });
+    }
+    case 'POST /v1/replies/preview':
+      return previewReply(req, res, current);
     case 'GET /v1/orders':
       // Diagnostic de l'export commandes : combien de lignes, quelles colonnes
       // reconnues. C'est le premier endroit a regarder si « suivi de commande »
@@ -206,6 +234,8 @@ async function triage(req, res, current) {
     : await resolveSafely({ customerName: thread.customerName, text: customerText });
   let order = resolution.order;
 
+  const library = replies.library();
+
   let classified;
   try {
     classified = await classify({ thread, order, config: current });
@@ -244,6 +274,9 @@ async function triage(req, res, current) {
       // salarie voit la commande et son suivi.
       order: orderCard(order),
       candidates: (resolution.candidates || []).map(orderCard),
+      // Sans classification, on ne sait pas quelle reponse suggerer, mais la
+      // bibliotheque reste utilisable a la main.
+      library: renderLibrary(library, { intent: 'other', language: 'fr', thread, order, config: current }),
       autoSendDelayMs: 0,
     });
   }
@@ -268,7 +301,7 @@ async function triage(req, res, current) {
     thread,
     order,
     counters: store.counters(nowMs),
-    config: current,
+    config: { ...current, replies: library },
     nowMs,
   });
 
@@ -295,8 +328,72 @@ async function triage(req, res, current) {
     classification: classified.classification,
     order: orderCard(order),
     candidates: (resolution.candidates || []).map(orderCard),
+    // Toutes les reponses enregistrees, deja remplies avec les donnees de cette
+    // conversation : le salarie pioche dedans sans aller-retour avec le relais.
+    library: renderLibrary(library, {
+      intent: decision.intent,
+      language: classified.classification.language,
+      thread,
+      order,
+      config: current,
+    }),
     autoSendDelayMs: decision.action === ACTION.AUTO_SEND ? current.autoSendDelayMs : 0,
   });
+}
+
+/** Cree ou modifie une reponse enregistree. */
+async function saveReply(req, res) {
+  const body = await readJson(req);
+  try {
+    const saved = await replies.save(body);
+    await store.record({ type: 'reply_change', at: new Date().toISOString(), action: 'saved', replyId: saved.id });
+    return send(res, 200, { ok: true, reply: saved });
+  } catch (err) {
+    if (err.problems) {
+      return send(res, 400, { error: 'invalid_reply', message: err.message, problems: err.problems });
+    }
+    throw err;
+  }
+}
+
+/** Commande d'exemple pour l'apercu de l'editeur, selon l'etat choisi. */
+function sampleOrder(state = 'shipped') {
+  const base = {
+    reference: '1700000002',
+    items: 'bol pokémon',
+    parcelItems: 'bol pokémon, 2 × mug Evoli',
+    carrier: 'Colissimo',
+    deliveryKind: 'pickup_point',
+    deliveryMode: 'en point relais',
+    fulfillment: state,
+  };
+  if (state === 'pending') return { ...base, shipByDateIso: '2026-12-21T23:00:00.000Z' };
+  if (state === 'cancelled') return base;
+  return {
+    ...base,
+    trackingNumber: '8J00000000017',
+    trackingUrl: 'https://www.laposte.fr/outils/suivre-vos-envois?code=8J00000000017',
+  };
+}
+
+/**
+ * Apercu d'un texte en cours d'ecriture, rendu avec une commande d'exemple.
+ * Corps : { body, language?, state?, withOrder? }
+ */
+async function previewReply(req, res, current) {
+  const body = await readJson(req);
+  const problems = validateTemplate(body.body);
+  if (problems.length) return send(res, 200, { ok: false, problems });
+  const language = body.language === 'en' ? 'en' : 'fr';
+  const order = body.withOrder === false ? {} : sampleOrder(body.state);
+  const values = buildValues({
+    thread: { customerName: 'marie_lecoq' },
+    order,
+    config: { ...current, sellerName: current.sellerName || 'La boutique' },
+    language,
+  });
+  const { text, missing } = renderTemplate(body.body, values);
+  return send(res, 200, { ok: true, text, missing });
 }
 
 /**
@@ -431,6 +528,9 @@ async function outcome(req, res) {
     intent: stashed.intent,
     status,
     sentText: body.sentText ? truncate(body.sentText, 2000) : undefined,
+    // Reponse enregistree choisie par le salarie (ou 'ai' pour la redaction
+    // du modele) : c'est ce qui dira quels textes servent vraiment.
+    replyId: body.replyId ? String(body.replyId).slice(0, 80) : undefined,
     error: body.error,
   });
 
@@ -446,6 +546,9 @@ function summarizeDecision(decision) {
     blockedBy: decision.blockedBy,
     priority: decision.priority,
     replyText: decision.reply?.text,
+    replyId: decision.reply?.id || decision.replyId,
+    draftSource: decision.draftSource,
+    reroutedFrom: decision.reroutedFrom,
   };
 }
 

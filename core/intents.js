@@ -31,7 +31,7 @@ export const INTENTS = {
   },
   shipping_delay: {
     route: ROUTE.AUTO,
-    label: "Delai d'expedition",
+    label: "Délai d'expédition",
     requires: ['shipByDate'],
   },
   combined_shipping: {
@@ -59,6 +59,16 @@ export const INTENTS = {
     label: 'Remerciement / salutation',
     requires: [],
   },
+  // Produit manquant dans un colis recu. La premiere reponse est toujours la
+  // meme demande de pieces (bordereau d'envoi + photo des produits avec leur
+  // numero) : elle n'engage ni argent ni decision, d'ou la route AUTO. Elle
+  // n'est pas dans la liste blanche par defaut : a activer une fois le texte
+  // valide par la boutique.
+  missing_item: {
+    route: ROUTE.AUTO,
+    label: 'Produit manquant dans le colis',
+    requires: [],
+  },
   spam_offtopic: {
     route: ROUTE.AUTO,
     label: 'Hors sujet / spam',
@@ -73,17 +83,17 @@ export const INTENTS = {
   },
   item_not_received: {
     route: ROUTE.REVIEW,
-    label: 'Colis non recu',
+    label: 'Colis non reçu',
     requires: [],
   },
   item_damaged: {
     route: ROUTE.REVIEW,
-    label: 'Article endommage',
+    label: 'Article endommagé',
     requires: [],
   },
   not_as_described: {
     route: ROUTE.REVIEW,
-    label: 'Non conforme a la description',
+    label: 'Non conforme à la description',
     requires: [],
   },
   return_request: {
@@ -103,12 +113,12 @@ export const INTENTS = {
   },
   payment_issue: {
     route: ROUTE.REVIEW,
-    label: 'Probleme de paiement',
+    label: 'Problème de paiement',
     requires: [],
   },
   authenticity_question: {
     route: ROUTE.REVIEW,
-    label: "Question d'authenticite",
+    label: "Question d'authenticité",
     requires: [],
   },
   product_question: {

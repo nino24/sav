@@ -23,10 +23,10 @@ export const TEMPLATES = {
 {{carrier}} — {{trackingNumber}}
 {{trackingUrl}}
 
-Les mises a jour du transporteur peuvent prendre 24 a 48 h avant d'apparaitre.
-Si le suivi n'evolue plus pendant plus de 5 jours ouvres, repondez a ce message et nous prenons le relais.
+Les mises à jour du transporteur peuvent prendre 24 à 48 h avant d'apparaître.
+Si le suivi n'évolue plus pendant plus de 5 jours ouvrés, répondez à ce message et nous prenons le relais.
 
-Bonne journee,
+Bonne journée,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
@@ -45,9 +45,9 @@ Best,
     [FR]: `{{greeting}}
 
 Merci pour votre achat. Votre commande part au plus tard le {{shipByDate}}.
-Vous recevrez le numero de suivi par notification Whatnot des que le colis est remis au transporteur.
+Vous recevrez le numéro de suivi par notification Whatnot dès que le colis est remis au transporteur.
 
-A tres vite,
+À très vite,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
@@ -61,10 +61,10 @@ Best,
   combined_shipping: {
     [FR]: `{{greeting}}
 
-Oui, nous regroupons tous vos achats dans un seul colis : rien a faire de votre cote.
-Le suivi sera rattache a la commande la plus recente, et l'ensemble part une fois le dernier article paye.
+Oui, nous regroupons tous vos achats dans un seul colis : rien à faire de votre côté.
+Le suivi sera rattaché à la commande la plus récente, et l'ensemble part une fois le dernier article payé.
 
-Bonne journee,
+Bonne journée,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
@@ -78,11 +78,11 @@ Best,
   invoice_request: {
     [FR]: `{{greeting}}
 
-Pour recuperer votre justificatif d'achat : ouvrez l'application Whatnot, allez dans Profil > Commandes, selectionnez la commande concernee puis « Recu ». Le document est telechargeable en PDF.
+Pour récupérer votre justificatif d'achat : ouvrez l'application Whatnot, allez dans Profil > Commandes, sélectionnez la commande concernée puis « Reçu ». Le document est téléchargeable en PDF.
 
-Si vous avez besoin d'une facture avec des mentions particulieres (raison sociale, numero de TVA), repondez a ce message avec les informations et nous l'etablissons.
+Si vous avez besoin d'une facture avec des mentions particulières (raison sociale, numéro de TVA), répondez à ce message avec les informations et nous l'établissons.
 
-Bonne journee,
+Bonne journée,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
@@ -98,9 +98,9 @@ Best,
     [FR]: `{{greeting}}
 
 Notre prochain live : {{nextShowLabel}}.
-Le plus simple est de suivre la boutique {{shopName}} sur Whatnot : vous recevrez une notification au demarrage.
+Le plus simple est de suivre la boutique {{shopName}} sur Whatnot : vous recevrez une notification au démarrage.
 
-A tres vite,
+À très vite,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
@@ -114,10 +114,10 @@ See you there,
   giveaway_question: {
     [FR]: `{{greeting}}
 
-Les giveaways sont annonces et tires au sort en direct pendant le live, via l'outil Whatnot. Les conditions de participation sont rappelees a l'ecran au moment du tirage.
-Si vous avez gagne, l'article apparait automatiquement dans vos commandes et part avec votre prochain colis.
+Les giveaways sont annoncés et tirés au sort en direct pendant le live, via l'outil Whatnot. Les conditions de participation sont rappelées à l'écran au moment du tirage.
+Si vous avez gagné, l'article apparaît automatiquement dans vos commandes et part avec votre prochain colis.
 
-Bonne journee,
+Bonne journée,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
@@ -131,10 +131,10 @@ Best,
   greeting_thanks: {
     [FR]: `{{greeting}}
 
-Merci beaucoup, c'est note et ca fait plaisir !
-N'hesitez pas si vous avez besoin de quoi que ce soit.
+Merci beaucoup, c'est noté et ça fait plaisir !
+N'hésitez pas si vous avez besoin de quoi que ce soit.
 
-A tres vite,
+À très vite,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
@@ -148,10 +148,10 @@ Best,
   spam_offtopic: {
     [FR]: `Bonjour,
 
-Ce canal est reserve au suivi des commandes passees sur notre boutique Whatnot.
-Si votre message concerne une commande, precisez son numero et nous vous repondons.
+Ce canal est réservé au suivi des commandes passées sur notre boutique Whatnot.
+Si votre message concerne une commande, précisez son numéro et nous vous répondons.
 
-Bonne journee,
+Bonne journée,
 {{sellerName}}`,
     [EN]: `Hello,
 
@@ -250,7 +250,7 @@ export function shippedLine(deliveryKind, language = FR) {
     return 'Your order has shipped.';
   }
   if (deliveryKind === 'pickup_point') return 'Votre commande est bien partie, en livraison en point relais.';
-  if (deliveryKind === 'home') return 'Votre commande est bien partie, en livraison a domicile.';
+  if (deliveryKind === 'home') return 'Votre commande est bien partie, en livraison à domicile.';
   return 'Votre commande est bien partie.';
 }
 
@@ -274,6 +274,20 @@ export function buildValues({ thread = {}, order = {}, config = {}, language = F
       : order.shipByDate || '',
     orderRef: order.reference || '',
     nextShowLabel: config.nextShowLabel || '',
+    // --- donnees supplementaires, utilisees par la bibliotheque de reponses
+    items: order.items || '',
+    parcelItems: order.parcelItems || '',
+    deliveryMode: order.deliveryMode || '',
+    returnPolicy: config.returnPolicy || '',
+    shippingSla: config.shippingSla || '',
+    // Drapeaux pour les blocs conditionnels {{#if …}} : '1' ou chaine vide.
+    hasOrder: order.reference ? '1' : '',
+    isPending: order.fulfillment === 'pending' ? '1' : '',
+    isShipped: order.fulfillment === 'shipped' ? '1' : '',
+    isDelivered: order.fulfillment === 'delivered' ? '1' : '',
+    isCancelled: order.fulfillment === 'cancelled' ? '1' : '',
+    isPickupPoint: order.deliveryKind === 'pickup_point' ? '1' : '',
+    isHomeDelivery: order.deliveryKind === 'home' ? '1' : '',
   };
 }
 

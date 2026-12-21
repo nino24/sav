@@ -13,7 +13,7 @@
 
 import { ROUTE, getIntent, missingContext } from './intents.js';
 import { evaluate } from './guardrails.js';
-import { renderAutoReply } from './templates.js';
+import { DEFAULT_REPLIES, pickReply, renderReply } from './replies.js';
 
 export const ACTION = {
   AUTO_SEND: 'auto_send',
@@ -82,7 +82,7 @@ function decideInner({ classification, thread, order = {}, counters = {}, config
       intentLabel: intentMeta.label,
       reasons: escalating.length
         ? escalating.map((b) => b.reason)
-        : [`L'intention « ${intentMeta.label} » est toujours escaladee`],
+        : [`L'intention « ${intentMeta.label} » est toujours escaladée`],
       blockedBy: blocks.map((b) => b.id),
       reply: null,
       draft: classification.draftReply || null,
@@ -103,7 +103,7 @@ function decideInner({ classification, thread, order = {}, counters = {}, config
       reasons: blocks.map((b) => b.reason),
       blockedBy: blocks.map((b) => b.id),
       reply: null,
-      draft: classification.draftReply || null,
+      ...draftFor({ classification, thread: ctx.thread, order, config }),
       missingInformation: dedupe([
         ...classification.missingInformation,
         ...missingContext(classification.intent, order).map(contextLabel),
@@ -112,14 +112,19 @@ function decideInner({ classification, thread, order = {}, counters = {}, config
     };
   }
 
-  // Envoi automatique : le gabarit doit se rendre completement.
+  // Envoi automatique : la reponse enregistree doit se rendre completement.
   try {
-    const { text, language } = renderAutoReply({
-      intent: classification.intent,
+    const reply = pickReply(libraryOf(config), classification.intent, order);
+    if (!reply) throw new Error(`Aucune réponse enregistrée pour « ${intentMeta.label} »`);
+    // Une commande dont l'appartenance au client n'est pas etablie ne fournit
+    // AUCUNE donnee a un envoi automatique : ni suivi, ni contenu du colis.
+    const trusted = order.verified === false ? {} : order;
+    const { text, language, id } = renderReply(reply, {
       language: classification.language,
       thread: ctx.thread,
-      order,
+      order: trusted,
       config,
+      strict: true,
     });
     return {
       action: ACTION.AUTO_SEND,
@@ -127,25 +132,50 @@ function decideInner({ classification, thread, order = {}, counters = {}, config
       intentLabel: intentMeta.label,
       reasons: [],
       blockedBy: [],
-      reply: { text, language, source: 'template' },
+      reply: { text, language, source: 'template', id },
       draft: null,
       missingInformation: [],
       priority: 'normal',
     };
   } catch (err) {
-    // Un gabarit qui ne se rend pas est un manque de contexte, pas une panne :
+    // Une reponse qui ne se rend pas est un manque de contexte, pas une panne :
     // la conversation part en relecture avec le motif exact.
     return {
       action: ACTION.DRAFT,
       intent: classification.intent,
       intentLabel: intentMeta.label,
-      reasons: [`Reponse automatique impossible : ${err.message}`],
+      reasons: [`Réponse automatique impossible : ${err.message}`],
       blockedBy: ['template_render_failed'],
       reply: null,
-      draft: classification.draftReply || null,
+      ...draftFor({ classification, thread: ctx.thread, order, config }),
       missingInformation: dedupe([...classification.missingInformation, err.message]),
       priority: priorityFrom(classification),
     };
+  }
+}
+
+/** Bibliotheque de reponses : celle de la boutique si fournie, sinon les defauts. */
+function libraryOf(config) {
+  return Array.isArray(config?.replies) && config.replies.length ? config.replies : DEFAULT_REPLIES;
+}
+
+/**
+ * Brouillon propose au salarie.
+ *
+ * Une reponse enregistree prime sur la redaction du modele : c'est le texte que
+ * la boutique a valide, rempli avec les donnees reelles. Le rendu est souple —
+ * une donnee manquante apparait entre crochets, a completer avant envoi. La
+ * redaction du modele reste disponible dans `aiDraft`.
+ */
+function draftFor({ classification, thread, order, config }) {
+  const aiDraft = classification.draftReply || null;
+  const reply = pickReply(libraryOf(config), classification.intent, order);
+  if (!reply) return { draft: aiDraft, draftSource: aiDraft ? 'ai' : null, aiDraft };
+  try {
+    const rendered = renderReply(reply, { language: classification.language, thread, order, config });
+    return { draft: rendered.text, draftSource: 'library', replyId: rendered.id, aiDraft };
+  } catch {
+    return { draft: aiDraft, draftSource: aiDraft ? 'ai' : null, aiDraft };
   }
 }
 
@@ -170,9 +200,9 @@ function priorityFrom(classification) {
 
 const CONTEXT_LABELS = {
   carrier: 'transporteur',
-  trackingNumber: 'numero de suivi',
+  trackingNumber: 'numéro de suivi',
   trackingUrl: 'lien de suivi',
-  shipByDate: "date limite d'expedition",
+  shipByDate: "date limite d'expédition",
   nextShowLabel: 'date du prochain live',
 };
 

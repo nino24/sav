@@ -77,13 +77,13 @@ export const RULES = [
     id: 'kill_switch',
     severity: 'review',
     test: ({ config }) =>
-      config.killSwitch ? "Coupe-circuit active : tous les envois automatiques sont suspendus" : null,
+      config.killSwitch ? "Coupe-circuit activé : tous les envois automatiques sont suspendus" : null,
   },
   {
     id: 'auto_send_disabled',
     severity: 'review',
     test: ({ config }) =>
-      config.autoSendEnabled ? null : "L'envoi automatique est desactive dans la configuration",
+      config.autoSendEnabled ? null : "L'envoi automatique est désactivé dans la configuration",
   },
   {
     id: 'intent_not_allowlisted',
@@ -91,10 +91,10 @@ export const RULES = [
     test: ({ classification, config }) => {
       const intent = classification.intent;
       if (getIntent(intent).route !== ROUTE.AUTO) {
-        return `L'intention « ${getIntent(intent).label} » n'est jamais envoyee automatiquement`;
+        return `L'intention « ${getIntent(intent).label} » n'est jamais envoyée automatiquement`;
       }
       if (!config.autoSendIntents.includes(intent)) {
-        return `L'intention « ${getIntent(intent).label} » n'est pas dans la liste blanche configuree`;
+        return `L'intention « ${getIntent(intent).label} » n'est pas dans la liste blanche configurée`;
       }
       return null;
     },
@@ -133,7 +133,7 @@ export const RULES = [
     severity: 'review',
     test: ({ classification, order }) =>
       order.verified === false && usesOrderData(classification.intent)
-        ? "Commande retrouvee par le numero cite, mais rien ne prouve qu'elle appartient a ce client : a confirmer"
+        ? "Commande retrouvée par le numéro cité, mais rien ne prouve qu'elle appartient à ce client : à confirmer"
         : null,
   },
   {
@@ -149,7 +149,7 @@ export const RULES = [
     severity: 'review',
     test: ({ classification, order }) =>
       order.multipleShipments && usesOrderData(classification.intent)
-        ? 'La commande est repartie sur plusieurs colis'
+        ? 'La commande est répartie sur plusieurs colis'
         : null,
   },
   {
@@ -157,7 +157,7 @@ export const RULES = [
     severity: 'review',
     test: ({ classification, order }) =>
       order.fulfillment === 'cancelled' && usesOrderData(classification.intent)
-        ? 'La commande est annulee'
+        ? 'La commande est annulée'
         : null,
   },
   {
@@ -165,7 +165,7 @@ export const RULES = [
     severity: 'review',
     test: ({ classification, order }) =>
       order.failureReason && usesOrderData(classification.intent)
-        ? `La commande est en echec cote Whatnot (${order.failureReason})`
+        ? `La commande est en échec côté Whatnot (${order.failureReason})`
         : null,
   },
   {
@@ -175,7 +175,7 @@ export const RULES = [
     severity: 'review',
     test: ({ classification, order }) =>
       order.fulfillment === 'delivered' && classification.intent === 'order_status'
-        ? 'Le suivi indique « livre » : possible colis non recu, a traiter par un salarie'
+        ? 'Le suivi indique « livré » : possible colis non reçu, à traiter par un salarié'
         : null,
   },
   {
@@ -191,7 +191,7 @@ export const RULES = [
     severity: 'review',
     test: ({ thread }) =>
       containsMoneyOrLegal(thread.lastCustomerMessage)
-        ? 'Le message evoque de l\'argent, un litige ou une procedure'
+        ? 'Le message évoque de l\'argent, un litige ou une procédure'
         : null,
   },
   {
@@ -199,14 +199,14 @@ export const RULES = [
     severity: 'review',
     test: ({ classification }) =>
       classification.containsMoneyRequest
-        ? 'Le classifieur a detecte une demande financiere'
+        ? 'Le classifieur a détecté une demande financière'
         : null,
   },
   {
     id: 'legal_threat_flagged',
     severity: 'escalate',
     test: ({ classification }) =>
-      classification.containsLegalThreat ? 'Menace juridique detectee' : null,
+      classification.containsLegalThreat ? 'Menace juridique détectée' : null,
   },
   {
     id: 'abusive_content',
@@ -221,7 +221,7 @@ export const RULES = [
     severity: 'review',
     test: ({ classification, config }) =>
       classification.sentiment <= config.minSentiment
-        ? `Client mecontent (sentiment ${classification.sentiment} <= ${config.minSentiment})`
+        ? `Client mécontent (sentiment ${classification.sentiment} <= ${config.minSentiment})`
         : null,
   },
   {
@@ -229,21 +229,21 @@ export const RULES = [
     severity: 'escalate',
     test: ({ classification, config }) =>
       classification.urgency >= config.escalateUrgency
-        ? `Urgence elevee (${classification.urgency})`
+        ? `Urgence élevée (${classification.urgency})`
         : null,
   },
   {
     id: 'thread_flagged',
     severity: 'escalate',
     test: ({ thread }) =>
-      thread.escalated ? 'Conversation deja marquee comme escaladee' : null,
+      thread.escalated ? 'Conversation déjà marquée comme escaladée' : null,
   },
   {
     id: 'human_took_over',
     severity: 'review',
     test: ({ thread }) =>
       thread.humanRepliedAfterLastAuto
-        ? 'Un salarie a repris la main sur cette conversation'
+        ? 'Un salarié a repris la main sur cette conversation'
         : null,
   },
   {
@@ -251,7 +251,7 @@ export const RULES = [
     severity: 'review',
     test: ({ thread, config }) =>
       thread.unansweredCustomerMessages >= config.maxUnansweredBeforeHuman
-        ? `Le client a relance ${thread.unansweredCustomerMessages} fois sans reponse humaine`
+        ? `Le client a relancé ${thread.unansweredCustomerMessages} fois sans réponse humaine`
         : null,
   },
   {
@@ -259,7 +259,7 @@ export const RULES = [
     severity: 'review',
     test: ({ thread, config }) =>
       thread.autoRepliesSent >= config.maxAutoRepliesPerThread
-        ? `Deja ${thread.autoRepliesSent} reponse(s) automatique(s) sur ce fil`
+        ? `Déjà ${thread.autoRepliesSent} réponse(s) automatique(s) sur ce fil`
         : null,
   },
   {
@@ -268,7 +268,7 @@ export const RULES = [
     test: ({ order, config }) => {
       const value = Number(order.totalAmount);
       return Number.isFinite(value) && value > config.maxAutoOrderValue
-        ? `Montant de commande superieur au plafond (${value} > ${config.maxAutoOrderValue})`
+        ? `Montant de commande supérieur au plafond (${value} > ${config.maxAutoOrderValue})`
         : null;
     },
   },
@@ -277,7 +277,7 @@ export const RULES = [
     severity: 'review',
     test: ({ thread, config }) =>
       (thread.lastCustomerMessage || '').length > config.maxMessageLength
-        ? 'Message trop long pour une reponse automatique'
+        ? 'Message trop long pour une réponse automatique'
         : null,
   },
   {
@@ -297,7 +297,7 @@ export const RULES = [
       const hour = hourInTimeZone(nowMs, timeZone);
       return hour >= startHour && hour < endHour
         ? null
-        : `Hors plage horaire autorisee (${startHour}h-${endHour}h ${timeZone})`;
+        : `Hors plage horaire autorisée (${startHour}h-${endHour}h ${timeZone})`;
     },
   },
 ];

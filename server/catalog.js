@@ -299,6 +299,21 @@ export class Catalog {
 
     if (this.needsItems(order)) await this.itemize(orderId);
 
+    // Articles des commandes du meme colis, pour pouvoir en donner le contenu
+    // complet. Plafonne : un colis de 30 commandes ne doit pas couter 30 appels.
+    const siblings = this.siblings(orderId)
+      .map((id) => this.orders.get(id))
+      .filter((o) => o && this.needsItems(o))
+      .slice(0, 8);
+    for (const sibling of siblings) {
+      try {
+        await this.itemize(sibling.id);
+      } catch {
+        // Contenu du colis incomplet : `parcelItems` restera vide, sans erreur.
+        break;
+      }
+    }
+
     for (const shipmentId of order.shipmentIds) {
       const shipment = this.shipments.get(shipmentId);
       const terminal = shipment && /deliver|cancel/i.test(shipment.status);
@@ -321,13 +336,41 @@ export class Catalog {
     const order = this.orders.get(orderId);
     if (!order) return null;
     const shipments = order.shipmentIds.map((id) => this.shipments.get(id)).filter(Boolean);
-    return buildOrderContext({
-      order,
-      items: order.items || [],
-      shipments,
-      siblingOrders: this.siblings(orderId).length,
-      timeZone: this.timeZone,
-    });
+    return {
+      ...buildOrderContext({
+        order,
+        items: order.items || [],
+        shipments,
+        siblingOrders: this.siblings(orderId).length,
+        timeZone: this.timeZone,
+      }),
+      parcelItems: this.parcelItems(orderId),
+    };
+  }
+
+  /**
+   * Contenu complet du colis : les articles de cette commande ET des autres
+   * commandes regroupees avec elle. C'est ce que le client a sous les yeux
+   * quand il dit qu'un produit manque.
+   *
+   * Chaine vide si le contenu n'est pas connu EN ENTIER : annoncer une liste
+   * partielle a un client qui signale un manque serait pire que ne rien dire.
+   */
+  parcelItems(orderId) {
+    const order = this.orders.get(orderId);
+    if (!order || order.shipmentIds.length !== 1) return '';
+    const parcel = [order, ...this.siblings(orderId).map((id) => this.orders.get(id))];
+    if (parcel.some((o) => !o || !o.itemsSyncedAt)) return '';
+    const shipmentId = order.shipmentIds[0];
+    const lines = [];
+    for (const o of parcel) {
+      for (const item of o.items) {
+        // Un article parti dans un autre colis n'est pas dans celui-ci.
+        if (item.shipmentId && item.shipmentId !== shipmentId) continue;
+        if (item.title) lines.push(item.quantity > 1 ? `${item.quantity} × ${item.title}` : item.title);
+      }
+    }
+    return lines.join(', ');
   }
 
   /** Etat d'avancement d'une commande connue. */

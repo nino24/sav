@@ -106,7 +106,7 @@ export function serviceLabel(service) {
     case 'pickup_point':
       return 'en point relais';
     case 'home':
-      return 'a domicile';
+      return 'à domicile';
     default:
       return '';
   }

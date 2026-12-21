@@ -37,7 +37,7 @@
           resolve({ ok: false, error: chrome.runtime.lastError.message });
           return;
         }
-        resolve(response || { ok: false, error: 'Aucune reponse du service worker' });
+        resolve(response || { ok: false, error: 'Aucune réponse du service worker' });
       });
     });
   }
@@ -61,7 +61,7 @@
   async function refreshStatus() {
     const health = await call('health');
     if (!health.ok) {
-      panel.setStatus('error', `Relais injoignable — ${health.error || 'verifiez qu\'il tourne'}`);
+      panel.setStatus('error', `Relais injoignable — ${health.error || 'vérifiez qu\'il tourne'}`);
       return false;
     }
     const config = await call('getConfig');
@@ -72,9 +72,9 @@
         : config.data.autoSendEnabled
           ? 'envoi auto actif'
           : 'brouillons seulement';
-      panel.setStatus(config.data.killSwitch ? 'warn' : 'ok', `Relais connecte — ${mode}`);
+      panel.setStatus(config.data.killSwitch ? 'warn' : 'ok', `Relais connecté — ${mode}`);
     } else {
-      panel.setStatus('warn', `Relais connecte, configuration illisible (${config.error})`);
+      panel.setStatus('warn', `Relais connecté, configuration illisible (${config.error})`);
     }
     return true;
   }
@@ -86,10 +86,10 @@
     panel.on('killswitch', async (enabled) => {
       const res = await call('setConfig', { killSwitch: enabled });
       if (!res.ok) {
-        panel.flash(`Echec : ${res.error}`);
+        panel.flash(`Échec : ${res.error}`);
         return;
       }
-      panel.flash(enabled ? 'Coupe-circuit active' : 'Coupe-circuit desactive');
+      panel.flash(enabled ? 'Coupe-circuit activé' : 'Coupe-circuit désactivé');
       refreshStatus();
     });
   }
@@ -179,17 +179,24 @@
     state.decision = decision;
 
     panel.renderDecision(decision, {
-      onSend: (text, original) => performSend(decision, text, original, current.threadId),
-      onCancel: () => {
+      onSend: (text, original, replyId) =>
+        performSend(decision, text, original, current.threadId, replyId),
+      onCancel: ({ keepPanel = false } = {}) => {
+        // L'envoi automatique est abandonne. Si le salarie a simplement choisi
+        // une autre reponse, il garde la main dans le panneau.
+        if (keepPanel) {
+          decision.action = 'draft';
+          return;
+        }
         reportOutcome(decision.decisionId, 'cancelled', current.threadId);
-        panel.renderMessage('Envoi annule. La reponse reste dans le champ pour edition.', 'muted');
+        panel.renderMessage('Envoi annulé. La réponse reste dans le champ pour édition.', 'muted');
         adapter.fillComposer(decision.reply?.text || decision.draft || '');
         state.decision = null;
       },
       onLink: (reference) => linkOrder(decision, reference, current),
       onIgnore: () => {
         reportOutcome(decision.decisionId, 'cancelled', current.threadId);
-        panel.renderMessage('Conversation laissee de cote.', 'muted');
+        panel.renderMessage('Conversation laissée de côté.', 'muted');
         state.decision = null;
       },
     });
@@ -232,15 +239,23 @@
     // La decision en cours est remplacee par une nouvelle analyse.
     reportOutcome(decision.decisionId, 'cancelled', thread.threadId);
     state.decision = null;
-    panel.flash(`Commande #${res.data.order.reference} rattachee`);
+    panel.flash(`Commande #${res.data.order.reference} rattachée`);
     runTriage({ manual: true });
   }
 
   // ---------------------------------------------------------------- envoi
 
-  async function performSend(decision, textToSend, originalText, threadId) {
+  /** Donnee manquante laissee par une reponse enregistree : « [numéro de suivi ?] ». */
+  const GAP = /\[[^\[\]\n]{1,60} \?\]/;
+
+  async function performSend(decision, textToSend, originalText, threadId, replyId) {
     if (!textToSend?.trim()) {
-      panel.flash('Rien a envoyer');
+      panel.flash('Rien à envoyer');
+      return;
+    }
+    // Un texte a trous ne part jamais : ni par le bouton, ni automatiquement.
+    if (GAP.test(textToSend)) {
+      panel.flash('Complétez d\'abord les éléments entre crochets');
       return;
     }
     state.busy = true;
@@ -251,7 +266,7 @@
 
     if (!result.ok) {
       panel.renderMessage(
-        `Envoi echoue : ${result.error}. Le texte est dans le champ, envoyez-le manuellement.`,
+        `Envoi échoué : ${result.error}. Le texte est dans le champ, envoyez-le manuellement.`,
         'ko',
       );
       adapter.fillComposer(textToSend);
@@ -263,9 +278,10 @@
     const edited = textToSend.trim() !== (originalText || '').trim();
     reportOutcome(decision.decisionId, edited ? 'sent_edited' : 'sent', threadId, {
       sentText: textToSend,
+      replyId: replyId || decision.reply?.id || decision.replyId,
     });
     panel.renderMessage(
-      edited ? 'Reponse modifiee puis envoyee.' : 'Reponse envoyee.',
+      edited ? 'Réponse modifiée puis envoyée.' : 'Réponse envoyée.',
       'ok',
     );
     state.decision = null;
@@ -288,11 +304,11 @@
     {
       field: 'outgoingMessage',
       instruction:
-        'Cliquez sur une bulle de message envoye par VOTRE boutique. Cela permet de distinguer vos messages de ceux du client.',
+        'Cliquez sur une bulle de message envoyé par VOTRE boutique. Cela permet de distinguer vos messages de ceux du client.',
     },
     {
       field: 'composer',
-      instruction: 'Cliquez sur le champ de saisie ou vous tapez vos reponses.',
+      instruction: 'Cliquez sur le champ de saisie où vous tapez vos réponses.',
     },
     {
       field: 'sendButton',
@@ -300,7 +316,7 @@
     },
     {
       field: 'customerName',
-      instruction: 'Cliquez sur le nom du client affiche en haut de la conversation.',
+      instruction: 'Cliquez sur le nom du client affiché en haut de la conversation.',
     },
   ];
 
@@ -323,7 +339,7 @@
     state.settings = saved.data || state.settings;
     state.lastSignature = '';
     panel.renderHealth(adapter.health());
-    panel.flash('Calibration enregistree');
+    panel.flash('Calibration enregistrée');
   }
 
   function pickStep(step, index, total) {

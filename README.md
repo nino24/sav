@@ -31,7 +31,9 @@ informations à récupérer et laisse le salarié décider.
 | Type de demande | Traitement |
 |---|---|
 | Suivi de commande, délai d'expédition, regroupement de colis, facture, remerciement | **envoi automatique** |
-| Colis non reçu, article endommagé, non conforme, retour, remboursement, annulation, paiement, authenticité, changement d'adresse | brouillon à valider |
+| Produit manquant dans le colis | réponse enregistrée (bordereau d'envoi + photo des produits numérotés), à valider en un clic — automatisable |
+| Colis non reçu, article endommagé, mauvais produit | réponse enregistrée adaptée à l'état réel du colis, à valider |
+| Retour, remboursement, annulation, paiement, authenticité, changement d'adresse | brouillon rédigé par le modèle, à valider |
 | Message agressif, menace juridique, litige / chargeback | escalade prioritaire, jamais d'envoi automatique |
 
 ---
@@ -55,6 +57,7 @@ informations à récupérer et laisse le salarié décider.
                                    │  catalog.json (commandes,    │◀─────│  API Whatnot     │
                                    │               colis, suivis) │ sync │  2 requêtes / s  │
                                    │  links.json  (client↔cmd)    │ 5 min└──────────────────┘
+                                   │  replies.json (vos réponses) │
                                    │  orders.csv  (export, option)│
                                    │  audit.jsonl (journal)       │
                                    │  config.json (seuils)        │
@@ -74,7 +77,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outil en ligne de commande pour calibrer les seuils. |
-| `test/` | 170 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 219 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -306,6 +309,106 @@ regardez **quel** garde-fou a bloqué (il est affiché) et ajustez le bon.
 
 ---
 
+## Les réponses enregistrées
+
+Les messages que votre équipe envoie déjà, écrits une fois, que le relais **remplit avec
+les données réelles de la commande** : prénom du client, contenu du colis, transporteur,
+numéro de suivi, livraison à domicile ou en point relais, état de livraison.
+
+Dans le panneau, une liste déroulante **Réponse** propose celle qui correspond à la
+demande (marquée ★), et laisse choisir n'importe quelle autre. La rédaction du modèle
+reste disponible en dernier choix, pour les cas sans réponse enregistrée.
+
+### La procédure « produit manquant »
+
+Quand un client signale qu'il manque un produit, la réponse proposée est toujours la
+même demande de pièces :
+
+```
+Bonjour Marie,
+
+Merci de nous avoir prévenus, nous allons vérifier cela.
+
+Pour lancer la vérification, pouvez-vous nous envoyer :
+1. une photo du bordereau d'envoi qui se trouve à l'intérieur de votre colis ;
+2. une photo de tous les produits reçus, avec le numéro inscrit sur chaque produit bien visible.
+
+D'après notre préparation, votre colis contenait : bol pokémon, 2 × mug Evoli.
+
+Dès réception de ces éléments, nous comparons avec notre préparation et nous revenons vers vous.
+```
+
+La ligne « votre colis contenait… » vient de l'API : ce sont les articles de **toutes**
+les commandes regroupées dans le colis. Elle n'apparaît que si ce contenu est connu en
+entier et que la commande est bien rattachée au client.
+
+Par défaut cette réponse est proposée au salarié, qui l'envoie d'un clic. Comme elle
+n'engage ni argent ni décision, elle peut partir seule : ajoutez `missing_item` à
+`autoSendIntents` dans `data/config.json`. Les garde-fous restent actifs — un client qui
+réclame un remboursement dans le même message repasse en relecture.
+
+### Réponses fournies
+
+| Réponse | Proposée quand |
+|---|---|
+| Produit manquant — demande du bordereau et des photos | un produit manque dans le colis |
+| Mauvais produit reçu — demande du bordereau et des photos | produit reçu à la place d'un autre |
+| Article endommagé — demande de photos | article abîmé |
+| Colis non reçu — le suivi indique « livré » | le colis est annoncé livré ; le texte renvoie vers le point relais ou vers la boîte aux lettres et les voisins selon le mode de livraison |
+| Colis non reçu — encore en cours d'acheminement | le colis a un numéro de suivi et n'est pas livré |
+| Colis non reçu — pas encore expédié | le colis n'est pas parti ; donne la date limite d'expédition |
+| Suivi, délai, regroupement, facture, prochain live, giveaway, remerciement | les demandes envoyées automatiquement |
+
+Ces textes sont un point de départ : les trois derniers « colis non reçu » et les
+demandes de photos pour article endommagé ou mauvais produit sont des propositions de ma
+part, construites sur le modèle de votre procédure. **Remplacez-les par vos propres
+messages.**
+
+### Ajouter ou modifier vos messages
+
+Options de l'extension → **Réponses enregistrées**. Pour chaque réponse : un titre, les
+demandes pour lesquelles la proposer, éventuellement l'état du colis requis, et le texte.
+Un aperçu se met à jour pendant la saisie, avec un colis d'exemple dans l'état de votre
+choix.
+
+Le texte peut contenir des variables et des passages conditionnels :
+
+```
+{{greeting}}
+
+Votre colis {{carrier}} a pris du retard.{{#if trackingNumber}} Suivi : {{trackingNumber}}.{{/if}}
+{{#if isPickupPoint}}Il sera à retirer en point relais.{{else}}Il sera livré à votre adresse.{{/if}}
+
+{{sellerName}}
+```
+
+| Variable | Contenu |
+|---|---|
+| `greeting` | « Bonjour Marie, » (ou « Bonjour, » si le pseudo n'est pas un prénom) |
+| `sellerName`, `shopName` | signature et nom de la boutique |
+| `orderRef`, `items`, `parcelItems` | numéro de commande, ses articles, contenu complet du colis |
+| `carrier`, `trackingNumber`, `trackingUrl` | transporteur, numéro et lien de suivi |
+| `deliveryMode`, `shippedLine` | « en point relais » / « à domicile », phrase d'annonce d'expédition |
+| `shipByDate` | date limite d'expédition, dans la langue du client |
+| `returnPolicy`, `shippingSla`, `nextShowLabel` | réglages de la boutique |
+| `hasOrder`, `isPending`, `isShipped`, `isDelivered`, `isCancelled`, `isPickupPoint`, `isHomeDelivery` | pour les passages conditionnels |
+
+Trois règles protègent les envois :
+
+- **Une donnée absente se voit.** Dans un brouillon, elle apparaît entre crochets —
+  `[numéro de suivi ?]` — avec un avertissement, et le bouton Envoyer refuse le texte
+  tant qu'il en reste.
+- **Un envoi automatique exige un texte complet.** Si une variable manque, la réponse ne
+  part pas : elle est proposée au salarié.
+- **Un texte invalide n'est pas enregistré.** Variable inconnue ou bloc mal fermé : l'éditeur
+  dit laquelle.
+
+Une réponse portant le même identifiant qu'une réponse fournie la remplace ;
+« Rétablir le texte par défaut » revient en arrière. Vos réponses sont dans
+`data/replies.json`, un fichier lisible que vous pouvez aussi éditer ou sauvegarder à la
+main. Les statistiques indiquent quelles réponses servent le plus, et lesquelles sont
+souvent retouchées avant envoi — signe d'un texte à revoir.
+
 ## Les garde-fous
 
 C'est le cœur du produit. Un seul garde-fou qui déclenche suffit à empêcher l'envoi
@@ -352,8 +455,8 @@ fournie par l'API, dans la langue du client.
 
 Trois principes de conception qui expliquent ces choix :
 
-**Les réponses automatiques ne sont pas générées par le modèle.** Elles viennent de
-gabarits (`core/templates.js`) remplis avec vos données réelles. Le modèle *classe* et
+**Les réponses automatiques ne sont pas générées par le modèle.** Elles viennent des
+réponses enregistrées (voir plus haut) remplies avec vos données réelles. Le modèle *classe* et
 *rédige les brouillons* — il n'écrit jamais le texte qui part sans relecture. C'est ce
 qui rend chaque envoi reproductible, relisible à l'avance et auditable après coup.
 
@@ -458,6 +561,8 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `GET /v1/orders` | diagnostic de l'export de commandes |
 | `GET /v1/whatnot` | état de la connexion API et du catalogue (commandes, colis, dernière synchro, identité acheteur disponible ou non) |
 | `POST /v1/whatnot/sync` | force une synchronisation |
+| `GET /v1/replies` · `POST /v1/replies` · `POST /v1/replies/delete` | bibliothèque de réponses enregistrées : lecture, création ou modification, suppression |
+| `POST /v1/replies/preview` | aperçu d'un texte avec une commande d'exemple |
 | `POST /v1/link` · `POST /v1/unlink` | rattache / détache un pseudo client et une commande (`{customerName, reference}`) |
 | `GET /v1/intents` | taxonomie complète |
 
@@ -509,7 +614,7 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 ## Tests
 
 ```bash
-npm test    # 170 tests, ~2 s, aucun appel réseau
+npm test    # 219 tests, ~2 s, aucun appel réseau
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

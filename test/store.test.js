@@ -173,3 +173,14 @@ test('le journal est bien du JSONL, une decision par ligne', async () => {
     assert.doesNotThrow(() => JSON.parse(line));
   }
 });
+
+test('stats : usage des reponses enregistrees, envoyees telles quelles ou retouchees', async () => {
+  const at = new Date().toISOString();
+  await store.record({ type: 'outcome', at, decisionId: 'r1', threadId: 'fil-R', status: 'sent', replyId: 'missing_item' });
+  await store.record({ type: 'outcome', at, decisionId: 'r2', threadId: 'fil-R', status: 'sent_edited', replyId: 'missing_item' });
+  await store.record({ type: 'outcome', at, decisionId: 'r3', threadId: 'fil-R', status: 'cancelled', replyId: 'missing_item' });
+  await store.record({ type: 'outcome', at, decisionId: 'r4', threadId: 'fil-R', status: 'sent', replyId: 'ai' });
+  const { topReplies } = await store.stats();
+  assert.deepEqual(topReplies[0], { id: 'missing_item', count: 2, edited: 1 });
+  assert.ok(topReplies.some((r) => r.id === 'ai' && r.count === 1));
+});
