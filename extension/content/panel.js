@@ -33,6 +33,9 @@
   function h(tag, props = {}, children = []) {
     const el = document.createElement(tag);
     for (const [key, value] of Object.entries(props)) {
+      // Un attribut absent se note null/false : on ne le pose pas du tout.
+      // (setAttribute('disabled', null) desactiverait le bouton.)
+      if (value === null || value === undefined || value === false) continue;
       if (key === 'class') el.className = value;
       else if (key === 'text') el.textContent = value;
       else if (key.startsWith('on')) el.addEventListener(key.slice(2).toLowerCase(), value);
@@ -160,6 +163,10 @@
     if (decision.classification?.summary) {
       nodes.push(h('p', { class: 'sav-summary', text: decision.classification.summary }));
     }
+
+    // Commande rapprochee, ou de quoi la rapprocher. C'est la que se voit
+    // l'apport de l'API Whatnot : etat reel du colis et numero de suivi.
+    nodes.push(renderOrderBlock(decision, handlers));
 
     if (decision.reasons?.length) {
       nodes.push(
@@ -325,6 +332,147 @@
       h('button', { class: 'sav-btn sav-btn-ghost', text: 'Passer', onclick: onSkip }),
     );
     expand();
+  }
+
+  const FULFILLMENT_LABELS = {
+    pending: 'En preparation',
+    shipped: 'Expediee',
+    delivered: 'Livree',
+    cancelled: 'Annulee',
+  };
+
+  const MATCH_LABELS = {
+    buyer: 'acheteur identifie par Whatnot',
+    link: 'rattachee par un salarie',
+    csv: 'identifiee par l\'export',
+    reference: 'numero cite par le client',
+  };
+
+  /** Fiche d'une commande : ce qu'elle contient, ou elle en est, son suivi. */
+  function orderCard(order, { compact = false } = {}) {
+    const lines = [];
+    const state = FULFILLMENT_LABELS[order.fulfillment] || order.status || '';
+    lines.push(
+      h('div', { class: 'sav-order-head' }, [
+        order.url
+          ? h('a', { class: 'sav-order-ref', href: order.url, target: '_blank', rel: 'noopener', text: `#${order.reference}` })
+          : h('span', { class: 'sav-order-ref', text: `#${order.reference}` }),
+        state ? h('span', { class: `sav-state sav-state-${order.fulfillment || 'unknown'}`, text: state }) : null,
+        order.totalAmount !== undefined && order.totalAmount !== null
+          ? h('span', { class: 'sav-order-amount', text: `${order.totalAmount} ${order.currency || ''}`.trim() })
+          : null,
+      ]),
+    );
+    if (order.items) lines.push(h('div', { class: 'sav-order-items', text: order.items }));
+
+    if (!compact) {
+      if (order.trackingNumber) {
+        const label = `${order.carrier || 'Suivi'} ${order.trackingNumber}`;
+        lines.push(
+          h('div', { class: 'sav-order-line' }, [
+            order.trackingUrl
+              ? h('a', { href: order.trackingUrl, target: '_blank', rel: 'noopener', text: label })
+              : h('span', { text: label }),
+            order.deliveryMode ? h('span', { class: 'sav-muted', text: ` · ${order.deliveryMode}` }) : null,
+          ]),
+        );
+      } else if (order.shipByDate) {
+        lines.push(h('div', { class: 'sav-order-line', text: `A expedier au plus tard ${order.shipByDate}` }));
+      }
+      if (order.siblingOrders > 0) {
+        lines.push(
+          h('div', {
+            class: 'sav-order-line sav-muted',
+            text: `Colis regroupe avec ${order.siblingOrders} autre(s) commande(s)`,
+          }),
+        );
+      }
+    }
+    return h('div', { class: 'sav-order' }, lines.filter(Boolean));
+  }
+
+  /**
+   * Bloc « commande » d'une decision : la fiche si elle est connue, sinon les
+   * propositions et le champ de rattachement manuel.
+   */
+  function renderOrderBlock(decision, handlers) {
+    const wrap = h('div', { class: 'sav-order-block' });
+    const order = decision.order;
+
+    if (order) {
+      wrap.appendChild(orderCard(order));
+      const origin = MATCH_LABELS[order.matchedBy];
+      if (order.verified === false) {
+        // Le numero vient du client : c'est au salarie de confirmer que la
+        // commande est bien la sienne. Un clic, et les messages suivants de ce
+        // client sur cette commande pourront etre traites seuls.
+        wrap.appendChild(
+          h('div', { class: 'sav-order-confirm' }, [
+            h('span', { text: 'Commande trouvee par le numero cite. Est-ce bien celle de ce client ?' }),
+            h('button', {
+              class: 'sav-btn sav-btn-small',
+              text: 'Oui, la rattacher',
+              onclick: () => handlers.onLink?.(order.reference),
+            }),
+          ]),
+        );
+      } else if (origin) {
+        wrap.appendChild(h('div', { class: 'sav-muted sav-order-origin', text: `Commande ${origin}` }));
+      }
+      if (order.ambiguous) {
+        wrap.appendChild(
+          h('div', { class: 'sav-ko sav-order-origin', text: 'Ce client a plusieurs colis en cours.' }),
+        );
+      }
+      return wrap;
+    }
+
+    const candidates = (decision.candidates || []).filter(Boolean);
+    if (candidates.length) {
+      wrap.appendChild(
+        h('div', { class: 'sav-reasons-title', text: 'Commandes qui ressemblent a ce que decrit le client' }),
+      );
+      for (const candidate of candidates) {
+        wrap.appendChild(
+          h('div', { class: 'sav-candidate' }, [
+            orderCard(candidate, { compact: true }),
+            h('button', {
+              class: 'sav-btn sav-btn-small',
+              text: 'Rattacher',
+              onclick: () => handlers.onLink?.(candidate.reference),
+            }),
+          ]),
+        );
+      }
+    }
+
+    const input = h('input', {
+      class: 'sav-input',
+      type: 'text',
+      placeholder: 'N° de commande ou lien du dashboard',
+    });
+    const submit = () => {
+      const value = input.value.trim();
+      if (value) handlers.onLink?.(value);
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') submit();
+    });
+    wrap.appendChild(
+      h('div', { class: 'sav-link-row' }, [
+        input,
+        h('button', { class: 'sav-btn sav-btn-small', text: 'Rattacher', onclick: submit }),
+      ]),
+    );
+    if (!candidates.length) {
+      wrap.appendChild(
+        h('div', {
+          class: 'sav-muted sav-order-origin',
+          text: 'Aucune commande rattachee a ce client pour l\'instant.',
+        }),
+      );
+    }
+    return wrap;
   }
 
   window.SAV_PANEL = {

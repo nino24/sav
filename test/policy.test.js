@@ -327,3 +327,165 @@ test('une configuration mutable ne peut pas autoriser une intention non AUTO', (
   const config = validate({ ...CONFIG, autoSendIntents: ['refund_request', 'order_status'] });
   assert.deepEqual(config.autoSendIntents, ['order_status']);
 });
+
+// =====================================================================
+// Contexte commande issu de l'API Whatnot
+// =====================================================================
+
+/** Commande expediee en point relais, telle que la produit le catalogue. */
+function apiOrder(overrides = {}) {
+  return {
+    source: 'whatnot_api',
+    reference: '1668280000',
+    fulfillment: 'shipped',
+    totalAmount: 25,
+    carrier: 'Mondial Relay',
+    carrierCode: 'mondial_relay',
+    trackingNumber: '31234567',
+    trackingUrl: 'https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=31234567',
+    deliveryKind: 'pickup_point',
+    deliveryMode: 'en point relais',
+    matchedBy: 'link',
+    verified: true,
+    ...overrides,
+  };
+}
+
+function runApi(orderOverrides = {}, overrides = {}) {
+  return decide({
+    classification: classification(overrides.classification),
+    thread: thread(overrides.thread),
+    order: apiOrder(orderOverrides),
+    counters: { autoSentThisHour: 0 },
+    config: validate({ ...CONFIG, ...overrides.config }),
+    nowMs: NOW,
+  });
+}
+
+test('API : commande verifiee et expediee -> envoi automatique avec le mode de livraison', () => {
+  const decision = runApi();
+  assert.equal(decision.action, ACTION.AUTO_SEND);
+  assert.match(decision.reply.text, /en livraison en point relais/);
+  assert.match(decision.reply.text, /Mondial Relay — 31234567/);
+  assert.doesNotMatch(decision.reply.text, /\{\{|\}\}/);
+});
+
+test('API : livraison a domicile -> formulation adaptee', () => {
+  const decision = runApi({ deliveryKind: 'home' });
+  assert.match(decision.reply.text, /en livraison a domicile/);
+});
+
+test('API : mode de livraison inconnu -> phrase neutre, pas de trou', () => {
+  const decision = runApi({ deliveryKind: '' });
+  assert.equal(decision.action, ACTION.AUTO_SEND);
+  assert.match(decision.reply.text, /Votre commande est bien partie\. Vous pouvez/);
+});
+
+test('API : numero cite mais appartenance non prouvee -> jamais d\'envoi automatique', () => {
+  // C'est le garde-fou de confidentialite : un suivi dit ou et quand un colis
+  // est livre. On ne l'envoie pas a quelqu'un dont on n'a pas etabli l'identite.
+  const decision = runApi({ matchedBy: 'reference', verified: false });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('unverified_order_match'));
+});
+
+test('API : l\'identite non verifiee ne bloque pas une reponse sans donnee de commande', () => {
+  const decision = runApi(
+    { matchedBy: 'reference', verified: false },
+    { classification: { intent: 'greeting_thanks' } },
+  );
+  assert.equal(decision.action, ACTION.AUTO_SEND);
+});
+
+test('API : plusieurs colis en cours pour ce client -> brouillon', () => {
+  const decision = runApi({ ambiguous: true });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('ambiguous_orders'));
+});
+
+test('API : commande repartie sur plusieurs colis -> brouillon', () => {
+  const decision = runApi({ multipleShipments: true });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('multiple_shipments'));
+});
+
+test('API : commande annulee -> brouillon', () => {
+  const decision = runApi({ fulfillment: 'cancelled' });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('order_cancelled'));
+});
+
+test('API : commande en echec cote Whatnot -> brouillon', () => {
+  const decision = runApi({ failureReason: 'payment_failed' });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('order_failed'));
+});
+
+test('API : « ou est mon colis ? » alors qu\'il est annonce livre -> brouillon', () => {
+  const decision = runApi({ fulfillment: 'delivered' });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('delivered_but_asking'));
+});
+
+test('API : transporteur sans lien de suivi connu -> brouillon', () => {
+  const decision = runApi({ carrier: 'GOFO', trackingUrl: '' });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('missing_context'));
+});
+
+// ---------------------------------------------------------- reroutage
+
+const PENDING = {
+  fulfillment: 'pending',
+  trackingNumber: '',
+  trackingUrl: '',
+  shipByDateIso: '2026-12-21T23:00:00.000Z',
+  shipByDate: 'lundi 21 décembre',
+};
+
+test('API : question de suivi avant expedition -> reponse « part au plus tard le … »', () => {
+  const decision = runApi(PENDING);
+  assert.equal(decision.action, ACTION.AUTO_SEND);
+  assert.equal(decision.intent, 'shipping_delay');
+  assert.equal(decision.reroutedFrom, 'order_status');
+  assert.match(decision.reply.text, /part au plus tard le lundi 21 décembre/);
+  assert.doesNotMatch(decision.reply.text, /suivre le colis/);
+});
+
+test('API : la date limite est ecrite dans la langue du client', () => {
+  const decision = runApi(PENDING, { classification: { language: 'en' } });
+  assert.equal(decision.action, ACTION.AUTO_SEND);
+  assert.match(decision.reply.text, /ships by Monday 21 December/);
+});
+
+test('API : le reroutage respecte la liste blanche', () => {
+  const decision = runApi(PENDING, { config: { autoSendIntents: ['order_status'] } });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('intent_not_allowlisted'));
+});
+
+test('API : le reroutage respecte aussi le garde-fou d\'identite', () => {
+  const decision = runApi({ ...PENDING, matchedBy: 'reference', verified: false });
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('unverified_order_match'));
+});
+
+test('API : pas de reroutage sans date limite connue', () => {
+  const decision = runApi({ ...PENDING, shipByDateIso: '', shipByDate: '' });
+  assert.equal(decision.intent, 'order_status');
+  assert.equal(decision.reroutedFrom, undefined);
+  assert.equal(decision.action, ACTION.DRAFT);
+  assert.ok(decision.blockedBy.includes('missing_context'));
+});
+
+test('API : une commande deja expediee n\'est pas reroutee', () => {
+  const decision = runApi();
+  assert.equal(decision.intent, 'order_status');
+  assert.equal(decision.reroutedFrom, undefined);
+});
+
+test('les garde-fous d\'identite n\'affectent pas un contexte sans provenance (appelant, CSV)', () => {
+  // `verified` absent = contexte fourni par l'appelant : comportement inchange.
+  const decision = run();
+  assert.equal(decision.action, ACTION.AUTO_SEND);
+});

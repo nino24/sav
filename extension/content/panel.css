@@ -248,6 +248,60 @@
   text-align: center;
 }
 
+/* Bloc commande */
+.sav-order-block { margin-bottom: 10px; }
+
+.sav-order {
+  padding: 8px 10px;
+  border: 1px solid #e1e4ea;
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.sav-order-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sav-order-ref { font-weight: 600; font-variant-numeric: tabular-nums; color: #2563eb; text-decoration: none; }
+.sav-order-amount { margin-left: auto; font-variant-numeric: tabular-nums; color: #5b6172; }
+.sav-order-items { margin-top: 2px; }
+.sav-order-line { margin-top: 3px; font-size: 12px; }
+.sav-order-line a { color: #2563eb; }
+.sav-order-origin { margin-top: 4px; font-size: 12px; }
+
+.sav-state { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.sav-state-pending { background: #fef3c7; color: #713f12; }
+.sav-state-shipped { background: #dbeafe; color: #1e3a8a; }
+.sav-state-delivered { background: #dcfce7; color: #14532d; }
+.sav-state-cancelled { background: #fee2e2; color: #7f1d1d; }
+.sav-state-unknown { background: #eceef2; color: #5b6172; }
+
+.sav-order-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fef3c7;
+  color: #713f12;
+  font-size: 12px;
+}
+.sav-order-confirm span { flex: 1; }
+
+.sav-candidate { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.sav-candidate .sav-order { flex: 1; }
+
+.sav-link-row { display: flex; gap: 6px; margin-top: 6px; }
+.sav-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #d8dbe2;
+  border-radius: 8px;
+  font: inherit;
+  background: #fff;
+  color: inherit;
+}
+.sav-btn-small { padding: 5px 9px; font-size: 12px; white-space: nowrap; }
+
 /* Mode calibration : surlignage de l'element survole */
 body.sav-picking, body.sav-picking * { cursor: crosshair !important; }
 
@@ -274,4 +328,8 @@ body.sav-picking, body.sav-picking * { cursor: crosshair !important; }
   .sav-countdown-bar { background: #14532d; }
   .sav-countdown-label { color: #bbf7d0; }
   .sav-toggle { background: #e7e9ee; color: #16181d; }
+  .sav-order { background: #1b1e25; border-color: #2c313c; }
+  .sav-order-ref, .sav-order-line a { color: #93b4ff; }
+  .sav-input { background: #1b1e25; border-color: #2c313c; }
+  .sav-order-confirm { background: #422006; color: #fde68a; }
 }

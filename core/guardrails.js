@@ -45,6 +45,14 @@ const ABUSE_PATTERNS = [
   /\bmenac\w*\s+(de|te|vous)\b/i,
 ];
 
+/** Champs de contexte qui viennent d'une commande precise. */
+const ORDER_FIELDS = new Set(['carrier', 'trackingNumber', 'trackingUrl', 'shipByDate']);
+
+/** L'intention divulgue-t-elle des donnees propres a UNE commande ? */
+export function usesOrderData(intent) {
+  return getIntent(intent).requires.some((field) => ORDER_FIELDS.has(field));
+}
+
 export function containsMoneyOrLegal(text = '') {
   return MONEY_LEGAL_PATTERNS.some((re) => re.test(text));
 }
@@ -116,6 +124,59 @@ export const RULES = [
         ? `Contexte commande incomplet : ${missing.join(', ')}`
         : null;
     },
+  },
+  {
+    // L'API Whatnot ne renvoie pas l'acheteur : une commande retrouvee grace au
+    // numero cite par le client n'est pas PROUVEE comme etant la sienne. Or un
+    // suivi revele ou et quand le colis est livre. On ne l'envoie donc pas seul.
+    id: 'unverified_order_match',
+    severity: 'review',
+    test: ({ classification, order }) =>
+      order.verified === false && usesOrderData(classification.intent)
+        ? "Commande retrouvee par le numero cite, mais rien ne prouve qu'elle appartient a ce client : a confirmer"
+        : null,
+  },
+  {
+    id: 'ambiguous_orders',
+    severity: 'review',
+    test: ({ classification, order }) =>
+      order.ambiguous && usesOrderData(classification.intent)
+        ? 'Ce client a plusieurs colis en cours : impossible de savoir duquel il parle'
+        : null,
+  },
+  {
+    id: 'multiple_shipments',
+    severity: 'review',
+    test: ({ classification, order }) =>
+      order.multipleShipments && usesOrderData(classification.intent)
+        ? 'La commande est repartie sur plusieurs colis'
+        : null,
+  },
+  {
+    id: 'order_cancelled',
+    severity: 'review',
+    test: ({ classification, order }) =>
+      order.fulfillment === 'cancelled' && usesOrderData(classification.intent)
+        ? 'La commande est annulee'
+        : null,
+  },
+  {
+    id: 'order_failed',
+    severity: 'review',
+    test: ({ classification, order }) =>
+      order.failureReason && usesOrderData(classification.intent)
+        ? `La commande est en echec cote Whatnot (${order.failureReason})`
+        : null,
+  },
+  {
+    // « Ou est mon colis ? » alors que le transporteur l'annonce livre : ce
+    // n'est plus une question de suivi, c'est un possible colis non recu.
+    id: 'delivered_but_asking',
+    severity: 'review',
+    test: ({ classification, order }) =>
+      order.fulfillment === 'delivered' && classification.intent === 'order_status'
+        ? 'Le suivi indique « livre » : possible colis non recu, a traiter par un salarie'
+        : null,
   },
   {
     id: 'unsupported_language',

@@ -10,6 +10,8 @@
  * erreur au lieu de produire « votre colis {{trackingNumber}} ».
  */
 
+import { formatDeadline } from './order-context.js';
+
 const FR = 'fr';
 const EN = 'en';
 
@@ -17,7 +19,7 @@ export const TEMPLATES = {
   order_status: {
     [FR]: `{{greeting}}
 
-Votre commande est bien partie. Vous pouvez suivre le colis ici :
+{{shippedLine}} Vous pouvez suivre le colis ici :
 {{carrier}} — {{trackingNumber}}
 {{trackingUrl}}
 
@@ -28,7 +30,7 @@ Bonne journee,
 {{sellerName}}`,
     [EN]: `{{greeting}}
 
-Your order has shipped. You can track it here:
+{{shippedLine}} You can track it here:
 {{carrier}} — {{trackingNumber}}
 {{trackingUrl}}
 
@@ -237,18 +239,39 @@ export function greetingLine(name, language = FR) {
 }
 
 /**
+ * Phrase d'annonce d'expedition, precisee par le mode de livraison quand l'API
+ * le donne : un client qui attend un colis a domicile et un client qui doit
+ * aller le chercher en point relais n'ont pas la meme chose a faire.
+ */
+export function shippedLine(deliveryKind, language = FR) {
+  if (language === EN) {
+    if (deliveryKind === 'pickup_point') return 'Your order has shipped and will be delivered to your pickup point.';
+    if (deliveryKind === 'home') return 'Your order has shipped and will be delivered to your address.';
+    return 'Your order has shipped.';
+  }
+  if (deliveryKind === 'pickup_point') return 'Votre commande est bien partie, en livraison en point relais.';
+  if (deliveryKind === 'home') return 'Votre commande est bien partie, en livraison a domicile.';
+  return 'Votre commande est bien partie.';
+}
+
+/**
  * Construit le dictionnaire de valeurs a partir du contexte metier.
  * @param {{thread: object, order: object, config: object, language: string}} params
  */
 export function buildValues({ thread = {}, order = {}, config = {}, language = FR }) {
   return {
     greeting: greetingLine(thread.customerName, language),
+    shippedLine: shippedLine(order.deliveryKind, language),
     sellerName: config.sellerName || '',
     shopName: config.shopName || config.sellerName || '',
     carrier: order.carrier || '',
     trackingNumber: order.trackingNumber || '',
     trackingUrl: order.trackingUrl || '',
-    shipByDate: order.shipByDate || '',
+    // Date ISO (API) : formatee dans la langue du client. Sinon le texte libre
+    // venu de l'export CSV, tel quel.
+    shipByDate: order.shipByDateIso
+      ? formatDeadline(order.shipByDateIso, language, config.timeZone || 'Europe/Paris')
+      : order.shipByDate || '',
     orderRef: order.reference || '',
     nextShowLabel: config.nextShowLabel || '',
   };

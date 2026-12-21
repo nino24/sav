@@ -30,7 +30,37 @@ export const ACTION = {
  * @param {object} params.config         configuration effective
  * @param {number} params.nowMs          horodatage injecte
  */
-export function decide({ classification, thread, order = {}, counters = {}, config, nowMs }) {
+export function decide(input) {
+  const decision = decideInner(input);
+  const rerouted = reroute(input.classification, input.order || {});
+  if (rerouted.intent !== input.classification.intent) {
+    decision.reroutedFrom = input.classification.intent;
+  }
+  return decision;
+}
+
+/**
+ * Intention effective, compte tenu de l'etat reel de la commande.
+ * Seul cas : une question de suivi alors que le colis n'est pas encore parti et
+ * que la date limite d'expedition est connue.
+ */
+export function reroute(classification, order = {}) {
+  if (
+    classification.intent === 'order_status' &&
+    order.fulfillment === 'pending' &&
+    !order.trackingNumber &&
+    (order.shipByDateIso || order.shipByDate)
+  ) {
+    return { ...classification, intent: 'shipping_delay' };
+  }
+  return classification;
+}
+
+function decideInner({ classification, thread, order = {}, counters = {}, config, nowMs }) {
+  // « Ou est ma commande ? » pose avant l'expedition appelle la reponse « elle
+  // part au plus tard le … », pas un numero de suivi qui n'existe pas encore.
+  classification = reroute(classification, order);
+
   const intentMeta = getIntent(classification.intent);
   const ctx = {
     classification,

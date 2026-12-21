@@ -57,6 +57,13 @@ export const DEFAULTS = {
   autoSendDelayMs: 15000,
   businessHours: null, // ex : { startHour: 9, endHour: 20, timeZone: 'Europe/Paris' }
 
+  // --- API Whatnot (le jeton, lui, se lit dans WHATNOT_API_TOKEN et n'est
+  //     jamais ecrit dans data/config.json)
+  timeZone: 'Europe/Paris',
+  whatnotSyncMinutes: 5, // cadence de synchronisation du catalogue
+  whatnotSyncWindow: 500, // commandes / colis recents relus a chaque cycle
+  whatnotRequestBudget: 240, // requetes max par cycle (2 min au quota de 2/s)
+
   // --- relais
   port: 8787,
   // Jeton partage entre l'extension et le relais. Genere au premier demarrage
@@ -75,6 +82,9 @@ const NUMBER_KEYS = new Set([
   'maxMessageLength',
   'autoSendDelayMs',
   'port',
+  'whatnotSyncMinutes',
+  'whatnotSyncWindow',
+  'whatnotRequestBudget',
 ]);
 
 const BOOLEAN_KEYS = new Set(['autoSendEnabled', 'killSwitch']);
@@ -168,6 +178,10 @@ export function validate(config) {
   c.maxMessageLength = clamp(c.maxMessageLength, 100, 10000, DEFAULTS.maxMessageLength);
   c.autoSendDelayMs = clamp(c.autoSendDelayMs, 0, 600000, DEFAULTS.autoSendDelayMs);
   c.port = clamp(c.port, 1, 65535, DEFAULTS.port);
+  c.whatnotSyncMinutes = clamp(c.whatnotSyncMinutes, 1, 1440, DEFAULTS.whatnotSyncMinutes);
+  c.whatnotSyncWindow = clamp(c.whatnotSyncWindow, 50, 5000, DEFAULTS.whatnotSyncWindow);
+  c.whatnotRequestBudget = clamp(c.whatnotRequestBudget, 4, 2000, DEFAULTS.whatnotRequestBudget);
+  c.timeZone = c.timeZone || DEFAULTS.timeZone;
 
   // On ne peut pas mettre dans la liste blanche une intention qui n'est pas
   // marquee AUTO dans la taxonomie : la taxonomie a le dernier mot.
@@ -198,6 +212,29 @@ function randomToken() {
   const bytes = new Uint8Array(24);
   globalThis.crypto.getRandomValues(bytes);
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Reglages de connexion a l'API Whatnot, lus dans l'environnement uniquement.
+ * Le jeton donne acces aux commandes de la boutique : il reste dans .env.
+ */
+export function whatnotEnv(env = process.env) {
+  let paths = {};
+  if (env.WHATNOT_API_PATHS) {
+    try {
+      paths = JSON.parse(env.WHATNOT_API_PATHS);
+    } catch {
+      console.warn('[sav] WHATNOT_API_PATHS illisible (JSON attendu) : chemins par defaut conserves.');
+    }
+  }
+  return {
+    token: env.WHATNOT_API_TOKEN || '',
+    baseUrl: env.WHATNOT_API_BASE_URL || undefined,
+    authHeader: env.WHATNOT_API_AUTH_HEADER || undefined,
+    // Chaine vide = jeton envoye nu, sans prefixe « Bearer ».
+    authScheme: env.WHATNOT_API_AUTH_SCHEME ?? undefined,
+    paths,
+  };
 }
 
 export { DATA_DIR, CONFIG_PATH };

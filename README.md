@@ -16,7 +16,7 @@ Un client écrit « Bonjour, où en est ma commande ? ». En moins de deux secon
 
 1. L'extension lit la conversation ouverte et l'envoie au relais local.
 2. Le relais classe la demande (`suivi de commande`, confiance 96 %, client neutre),
-   retrouve la commande dans votre export Whatnot, et vérifie **21 garde-fous**.
+   retrouve la commande et l'état réel du colis via l'API Whatnot, et vérifie **27 garde-fous**.
 3. Aucun ne bloque → la réponse est composée depuis un gabarit, avec le vrai
    transporteur et le vrai numéro de suivi, puis part automatiquement après un délai
    d'annulation de 15 secondes.
@@ -45,14 +45,17 @@ informations à récupérer et laisse le salarié décider.
 │  whatnot.com            │        │                              │
 │   └─ extension          │───────▶│  1. classification (Claude)  │
 │       · lit le fil      │  HTTP  │  2. contexte commande        │
-│       · panneau latéral │  local │  3. 21 garde-fous            │
+│       · panneau latéral │  local │  3. 27 garde-fous            │
 │       · écrit + envoie  │◀───────│  4. décision + gabarit       │
 └─────────────────────────┘        │  5. journal d'audit          │
                                    └──────────────┬───────────────┘
                                                   │
                                    ┌──────────────▼───────────────┐
-                                   │ data/                        │
-                                   │  orders.csv  (export Whatnot)│
+                                   │ data/                        │      ┌──────────────────┐
+                                   │  catalog.json (commandes,    │◀─────│  API Whatnot     │
+                                   │               colis, suivis) │ sync │  2 requêtes / s  │
+                                   │  links.json  (client↔cmd)    │ 5 min└──────────────────┘
+                                   │  orders.csv  (export, option)│
                                    │  audit.jsonl (journal)       │
                                    │  config.json (seuils)        │
                                    └──────────────────────────────┘
@@ -67,11 +70,11 @@ exactement la même politique, sans logique dupliquée.
 | Dossier | Rôle |
 |---|---|
 | `core/` | Moteur de décision. Fonctions pures, sans I/O ni horloge implicite. C'est le code à lire en premier. |
-| `server/` | Relais local : HTTP, appel du modèle, export commandes, journal. |
+| `server/` | Relais local : HTTP, appel du modèle, client et catalogue API Whatnot, rapprochement client ↔ commande, journal. |
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outil en ligne de commande pour calibrer les seuils. |
-| `test/` | 80 tests, dont un par garde-fou. `npm test` |
+| `test/` | 170 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -100,9 +103,109 @@ Puis :
 npm start
 ```
 
-Le relais affiche un **jeton d'accès** au démarrage. Copiez-le, il sert à l'étape 3.
+Le relais affiche un **jeton d'accès** au démarrage. Copiez-le, il sert à l'étape 4.
 
-### 2. L'export de commandes
+### 2. L'API Whatnot — commandes, colis et suivis en direct
+
+Whatnot expose désormais une API vendeur. Le relais s'en sert pour savoir, à tout
+moment, **ce que contient une commande, où en est son colis et quel est son numéro
+de suivi**. Ajoutez le jeton de votre application dans `.env` :
+
+```
+WHATNOT_API_TOKEN=...
+```
+
+puis vérifiez la connexion — ce script est en lecture seule :
+
+```bash
+npm run whatnot:check
+```
+
+```
+1. Authentification
+  ✓ compte  maboutique (FR, EUR)
+2. Ressources
+  ✓ commandes  20 lue(s)  [/orders]
+  ✓ colis  20 lu(s)  [/shipments]
+3. Identite de l'acheteur
+  ! non renvoyee  `buyer` et `recipient` sont vides sur tout l'echantillon
+4. Apercu d'une commande reconstituee
+     commande      #1700000004
+     avancement    delivered
+     transporteur  Colissimo a domicile
+     suivi         8J00000000017
+```
+
+Si une étape échoue, le script dit laquelle et quoi régler. L'adresse de base, le
+mode d'authentification et chaque chemin de ressource se surchargent dans `.env`
+(`WHATNOT_API_BASE_URL`, `WHATNOT_API_AUTH_HEADER`, `WHATNOT_API_PATHS`) sans toucher
+au code.
+
+#### Ce que l'API apporte, et ce qu'elle ne donne pas
+
+| | |
+|---|---|
+| Contenu de la commande, montant, statut | ✅ |
+| Transporteur, **numéro de suivi**, livraison à domicile ou en point relais | ✅ |
+| Date limite d'expédition | ✅ |
+| Regroupement de plusieurs commandes dans un colis | ✅ |
+| **Messagerie** (lire ou envoyer un message) | ❌ aucun point d'accès — l'extension reste nécessaire |
+| **Identité de l'acheteur** | ❌ les champs `buyer` et `recipient` existent mais reviennent vides |
+
+Ce dernier point est le seul vrai manque : l'API sait tout d'une commande, sauf **à
+qui elle appartient**. Trois moyens de le combler, cumulables :
+
+1. **Vérifier les droits de l'application côté Whatnot.** Les champs existent dans les
+   réponses ; ils sont peut-être soumis à une permission « données acheteur ». Le jour
+   où ils sont renseignés, le rapprochement devient automatique sans rien changer :
+   le relais les lit déjà.
+2. **Déposer l'export de commandes** dans `data/orders.csv` (étape suivante). L'export
+   porte le pseudo de l'acheteur, l'API apporte le suivi à jour : les deux se
+   complètent.
+3. **Rattacher d'un clic dans le panneau.** Le salarié colle le numéro de commande ou
+   le lien du dashboard ; le lien est mémorisé et vaut aussi pour les autres commandes
+   du même colis.
+
+#### Le rapprochement client ↔ commande
+
+| Origine | Certitude | Envoi automatique d'un suivi |
+|---|---|---|
+| l'API renvoie l'acheteur et son pseudo correspond | vérifiée | oui |
+| un salarié a rattaché ce client à cette commande | vérifiée | oui |
+| l'export CSV associe ce pseudo à cette commande | vérifiée | oui |
+| le client **cite** un numéro de commande | non vérifiée | **non** — confirmation d'un clic |
+| un article ressemble à ce qu'il décrit | proposition | **non** — le salarié choisit |
+
+Pourquoi un numéro cité ne suffit pas : les identifiants de commande sont numériques et
+se suivent. Répondre automatiquement à « où en est la commande 1668280000 ? » reviendrait
+à dire à n'importe qui où et quand un autre client reçoit son colis. La commande est donc
+présentée au salarié, pré-remplie, avec un bouton **Oui, la rattacher**.
+
+#### Pourquoi un catalogue local
+
+L'API est limitée à **2 requêtes par seconde**, et reconstituer
+« commande → articles → colis → suivi » en demande trois ou quatre. Le relais tient donc
+un catalogue local (`data/catalog.json`), synchronisé toutes les 5 minutes avec un budget
+de requêtes par cycle, et ne fait un appel direct que pour rafraîchir un colis en cours
+d'acheminement au moment où un client en parle.
+
+```bash
+curl -s -H "x-sav-token: VOTRE_JETON" http://127.0.0.1:8787/v1/whatnot        # état du catalogue
+curl -s -X POST -H "x-sav-token: VOTRE_JETON" http://127.0.0.1:8787/v1/whatnot/sync   # forcer une synchro
+```
+
+Pour essayer sans jeton réel, un faux serveur reproduit les réponses de l'API :
+
+```bash
+npm run whatnot:mock          # dans un terminal
+WHATNOT_API_BASE_URL=http://127.0.0.1:8799/v1 WHATNOT_API_TOKEN=test npm start
+```
+
+### 3. L'export de commandes (complément)
+
+Avec l'API, l'export n'est plus indispensable pour le suivi. Il garde un rôle précis :
+**c'est lui qui dit quel pseudo a passé quelle commande**, ce que l'API ne renvoie pas.
+Sans jeton API, il reste la seule source de contexte.
 
 Sans numéro de suivi, « votre colis est parti » ne vaut rien — le garde-fou
 `missing_context` bloquerait l'envoi. Téléchargez votre export de commandes depuis le
@@ -132,14 +235,14 @@ relecture humaine plutôt que de recevoir un lien inventé. Pour en ajouter un, 
 Le fichier est rechargé automatiquement dès que sa date de modification change : il
 suffit de déposer un export frais.
 
-### 3. L'extension Chrome
+### 4. L'extension Chrome
 
 1. `chrome://extensions` → activez **Mode développeur**
 2. **Charger l'extension non empaquetée** → sélectionnez le dossier `extension/`
 3. Ouvrez les options de l'extension, collez le jeton, enregistrez, cliquez
    **Tester la connexion**
 
-### 4. Calibration de l'interface (5 clics, une seule fois)
+### 5. Calibration de l'interface (5 clics, une seule fois)
 
 L'extension devine l'interface Whatnot par heuristiques, ce qui marche souvent mais pas
 toujours. Ouvrez une conversation, cliquez **SAV** en haut à droite, puis
@@ -231,6 +334,21 @@ automatique. Chacun a son test dans `test/policy.test.js`.
 | `message_too_long` | message > 700 caractères | brouillon |
 | `hourly_quota_exhausted` | 20 envois automatiques dans l'heure | brouillon |
 | `outside_business_hours` | hors plage horaire (désactivé par défaut) | brouillon |
+| `unverified_order_match` | la commande vient d'un numéro cité, son appartenance au client n'est pas établie | brouillon |
+| `ambiguous_orders` | le client a plusieurs colis en cours | brouillon |
+| `multiple_shipments` | la commande est répartie sur plusieurs colis | brouillon |
+| `order_cancelled` | la commande est annulée | brouillon |
+| `order_failed` | la commande est en échec côté Whatnot | brouillon |
+| `delivered_but_asking` | « où est mon colis ? » alors que le suivi indique livré | brouillon |
+
+Les six derniers s'appuient sur l'état réel remonté par l'API. Ils ne s'appliquent
+qu'aux réponses qui divulguent une donnée de commande : un « merci » reste traité
+automatiquement même si aucune commande n'est rattachée.
+
+**Reroutage.** Une question de suivi posée avant l'expédition (« où est ma commande ? »
+le lendemain d'un live) ne reçoit pas un numéro de suivi qui n'existe pas : elle est
+traitée comme une question de délai, et la réponse donne la date limite d'expédition
+fournie par l'API, dans la langue du client.
 
 Trois principes de conception qui expliquent ces choix :
 
@@ -338,6 +456,9 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `GET /v1/audit?limit=N` | dernières lignes du journal |
 | `GET /v1/stats` | statistiques agrégées |
 | `GET /v1/orders` | diagnostic de l'export de commandes |
+| `GET /v1/whatnot` | état de la connexion API et du catalogue (commandes, colis, dernière synchro, identité acheteur disponible ou non) |
+| `POST /v1/whatnot/sync` | force une synchronisation |
+| `POST /v1/link` · `POST /v1/unlink` | rattache / détache un pseudo client et une commande (`{customerName, reference}`) |
 | `GET /v1/intents` | taxonomie complète |
 
 ---
@@ -349,7 +470,10 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | « Relais injoignable » dans le panneau | `npm start` n'est pas lancé, ou le jeton des options ne correspond plus (il est régénéré si `data/config.json` est supprimé) |
 | « Impossible de lire la conversation » | l'heuristique DOM a échoué → **Calibrer l'interface** |
 | Les messages du client sont pris pour les vôtres | l'étape 2 de la calibration n'a pas été faite (bulle sortante) |
-| `suivi de commande` ne part jamais seul | `GET /v1/orders` : le numéro de suivi ou le transporteur manque dans l'export, ou le transporteur est absent de `TRACKING_URLS` |
+| `suivi de commande` ne part jamais seul | regardez le motif dans le panneau. `unverified_order_match` : la commande n'est pas rattachée au client (bouton **Oui, la rattacher**, ou export CSV). `missing_context` : pas encore de numéro de suivi, ou transporteur sans lien connu (à ajouter dans `core/carriers.js`) |
+| `npm run whatnot:check` échoue en 401/403 | jeton refusé : valeur, expiration, ou mode d'authentification (`WHATNOT_API_AUTH_SCHEME`, `WHATNOT_API_AUTH_HEADER`) |
+| `npm run whatnot:check` échoue en 404 | adresse de base ou chemin différent de la valeur par défaut : `WHATNOT_API_BASE_URL`, `WHATNOT_API_PATHS` |
+| Le catalogue est vide ou ancien | `GET /v1/whatnot` : `lastSyncError` donne la cause ; le relais continue sur le dernier état connu |
 | Tout part en brouillon | regardez `blockedBy` dans le panneau ou `topBlockers` dans les stats — le motif exact y est toujours |
 | « Envoi échoué : le champ ne s'est pas vidé » | le sélecteur du bouton d'envoi est faux ; le texte reste dans le champ, envoyez-le à la main |
 
@@ -368,6 +492,15 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 - **La lecture du DOM restera le point fragile.** C'est inhérent à l'absence d'API. La
   calibration au clic est là pour que le réglage prenne deux minutes à un salarié au
   lieu d'un ticket de développement.
+- **L'intégration API a été validée sur la forme des données, pas sur les chemins.**
+  Les réponses (champs, valeurs nulles, quota) ont été relevées sur l'API réelle et
+  reproduites dans les tests. L'adresse de base et les chemins REST sont des valeurs
+  par défaut plausibles mais non confrontées à la documentation : `npm run
+  whatnot:check` les vérifie en dix secondes, et tout se règle dans `.env`.
+- **Un lien client ↔ commande vaut pour un colis, pas pour toujours.** Faute
+  d'identifiant acheteur dans l'API, rattacher une commande ne dit rien de la
+  suivante du même client. L'export CSV, lui, couvre toutes les commandes qu'il
+  contient.
 - **Multi-poste :** chaque salarié fait tourner son propre relais. Pour deux personnes
   travaillant sur les mêmes conversations, faites tourner un seul relais et pointez les
   deux extensions dessus (`SAV_PORT` accessible sur le réseau local) — les compteurs
@@ -376,8 +509,11 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 ## Tests
 
 ```bash
-npm test    # 80 tests, ~0,2 s, aucun appel réseau
+npm test    # 170 tests, ~2 s, aucun appel réseau
 ```
+
+L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur
+celles de l'API réelle, `buyer: null` compris.
 
 Chaque garde-fou a son test nominal et son test de blocage. Un test vérifie qu'aucune
 intention à risque ne peut produire un envoi automatique, un autre que la décision est

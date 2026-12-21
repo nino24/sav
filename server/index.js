@@ -16,6 +16,10 @@ import { randomUUID } from 'node:crypto';
 import * as configStore from './config.js';
 import * as store from './store.js';
 import * as orders from './orders.js';
+import { WhatnotClient } from './whatnot.js';
+import { Catalog } from './catalog.js';
+import { Links } from './links.js';
+import { resolveOrder } from './resolve.js';
 import { classify, RefusalError } from './anthropic.js';
 import { decide, ACTION } from '../core/policy.js';
 import { INTENTS, AUTO_SENDABLE } from '../core/intents.js';
@@ -34,6 +38,37 @@ try {
 const config = await configStore.load();
 const hydrated = await store.hydrate();
 
+// API Whatnot : catalogue local des commandes et colis, synchronise en
+// arriere-plan. Sans jeton, le relais fonctionne comme avant, sur l'export CSV.
+const whatnot = new WhatnotClient(configStore.whatnotEnv());
+const catalog = new Catalog({
+  client: whatnot,
+  dataDir: configStore.DATA_DIR,
+  timeZone: config.timeZone,
+  window: config.whatnotSyncWindow,
+  requestBudget: config.whatnotRequestBudget,
+});
+const links = new Links({ dataDir: configStore.DATA_DIR });
+await catalog.load();
+await links.load();
+
+function startCatalogSync() {
+  if (!catalog.configured) return;
+  const run = () =>
+    catalog.sync().then((report) => {
+      if (report.error) console.warn(`[sav] synchronisation Whatnot en echec : ${report.error}`);
+      else {
+        console.log(
+          `[sav] catalogue Whatnot a jour — ${catalog.orders.size} commande(s), ` +
+            `${catalog.shipments.size} colis, ${report.requests} requete(s)`,
+        );
+      }
+    });
+  run();
+  // unref : la synchronisation ne retient pas le processus a l'arret.
+  setInterval(run, config.whatnotSyncMinutes * 60000).unref();
+}
+
 const server = createServer((req, res) => {
   handle(req, res).catch((err) => {
     console.error('[sav] erreur non geree', err);
@@ -46,6 +81,12 @@ server.listen(config.port, HOST, () => {
   console.log(`[sav] journal d'audit : ${store.AUDIT_PATH} (${hydrated.lines} ligne(s) relues)`);
   console.log(`[sav] jeton d'acces  : ${config.token}`);
   console.log('[sav] Copiez ce jeton dans les options de l\'extension Chrome.');
+  if (catalog.configured) {
+    console.log(`[sav] API Whatnot : jeton present, synchronisation toutes les ${config.whatnotSyncMinutes} min`);
+  } else {
+    console.log('[sav] API Whatnot : WHATNOT_API_TOKEN absent, contexte commande lu dans data/orders.csv uniquement');
+  }
+  startCatalogSync();
   if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
     console.warn(
       '[sav] ANTHROPIC_API_KEY absent de l\'environnement : le SDK tentera un profil `ant auth login`.',
@@ -92,6 +133,25 @@ async function handle(req, res) {
       return send(res, 200, await store.stats());
     case 'GET /v1/intents':
       return send(res, 200, { intents: INTENTS, autoSendable: AUTO_SENDABLE });
+    case 'GET /v1/whatnot':
+      // Etat de la connexion a l'API Whatnot et du catalogue local.
+      return send(res, 200, { ...catalog.status(), links: links.size });
+    case 'POST /v1/whatnot/sync':
+      return send(res, 200, await catalog.sync());
+    case 'POST /v1/link':
+      return linkOrder(req, res);
+    case 'POST /v1/unlink': {
+      const body = await readJson(req);
+      await links.unlink(body.customerName, body.reference);
+      await store.record({
+        type: 'link',
+        at: new Date().toISOString(),
+        action: 'unlink',
+        customerName: body.customerName,
+        orderId: String(body.reference || ''),
+      });
+      return send(res, 200, { ok: true });
+    }
     case 'GET /v1/orders':
       // Diagnostic de l'export commandes : combien de lignes, quelles colonnes
       // reconnues. C'est le premier endroit a regarder si « suivi de commande »
@@ -134,9 +194,17 @@ async function triage(req, res, current) {
   };
   // Contexte commande : celui fourni par l'appelant a priorite, sinon on le
   // cherche dans l'export Whatnot depose dans data/.
-  let order = body.order && Object.keys(body.order).length
-    ? body.order
-    : await orders.lookup({ customerName: thread.customerName });
+  // Contexte commande : celui fourni par l'appelant a priorite ; sinon on
+  // rapproche le client d'une commande (API Whatnot, liens, export CSV).
+  const provided = body.order && Object.keys(body.order).length ? body.order : null;
+  const customerText = messages
+    .filter((m) => m.author === 'customer')
+    .map((m) => m.text)
+    .join('\n');
+  let resolution = provided
+    ? { order: provided, candidates: [] }
+    : await resolveSafely({ customerName: thread.customerName, text: customerText });
+  let order = resolution.order;
 
   let classified;
   try {
@@ -166,17 +234,33 @@ async function triage(req, res, current) {
       at: new Date(nowMs).toISOString(),
       threadId,
       ...summarizeDecision(decision),
+      order: auditOrder(order),
       error: err.message,
     });
-    return send(res, 200, { decisionId, ...decision, autoSendDelayMs: 0 });
+    return send(res, 200, {
+      decisionId,
+      ...decision,
+      // Le rapprochement ne depend pas du modele : meme sans classification, le
+      // salarie voit la commande et son suivi.
+      order: orderCard(order),
+      candidates: (resolution.candidates || []).map(orderCard),
+      autoSendDelayMs: 0,
+    });
   }
 
-  // Si le client cite une reference precise, elle prime sur la commande la plus
-  // recente devinee a partir de son pseudo.
+  // Le classifieur repere parfois une reference que les motifs ont manquee
+  // (« ma commande du live de mardi, la 1668… »). On retente avec elle.
   const citedRef = classified.classification.orderReference;
-  if (citedRef && citedRef !== order.reference) {
-    const byRef = await orders.lookup({ reference: citedRef });
-    if (byRef.reference) order = byRef;
+  if (!provided && citedRef && citedRef !== order.reference && citedRef !== order.slug) {
+    const again = await resolveSafely({
+      customerName: thread.customerName,
+      text: customerText,
+      citedReference: citedRef,
+    });
+    if (again.order.reference) {
+      resolution = again;
+      order = again.order;
+    }
   }
 
   const decision = decide({
@@ -200,7 +284,7 @@ async function triage(req, res, current) {
     lastCustomerMessage: truncate(thread.lastCustomerMessage, 500),
     ...summarizeDecision(decision),
     classification: classified.classification,
-    order: { reference: order.reference, matchedBy: order.matchedBy, status: order.status },
+    order: auditOrder(order),
     usage: classified.usage,
     model: classified.model,
   });
@@ -209,7 +293,112 @@ async function triage(req, res, current) {
     decisionId,
     ...decision,
     classification: classified.classification,
+    order: orderCard(order),
+    candidates: (resolution.candidates || []).map(orderCard),
     autoSendDelayMs: decision.action === ACTION.AUTO_SEND ? current.autoSendDelayMs : 0,
+  });
+}
+
+/**
+ * Rapprochement tolerant aux pannes : si l'API Whatnot ne repond pas, le
+ * triage continue sans contexte commande (donc en relecture humaine pour tout
+ * ce qui touche a une commande) au lieu d'echouer.
+ */
+async function resolveSafely(query) {
+  try {
+    return await resolveOrder({ ...query, catalog, links, csvLookupAll: orders.lookupAll });
+  } catch (err) {
+    console.warn(`[sav] rapprochement commande impossible : ${err.message}`);
+    return { order: {}, candidates: [] };
+  }
+}
+
+/** Trace d'audit du rapprochement : quelle commande, et sur quelle base. */
+function auditOrder(order) {
+  return {
+    reference: order.reference,
+    source: order.source,
+    matchedBy: order.matchedBy,
+    verified: order.verified,
+    fulfillment: order.fulfillment,
+    status: order.status,
+  };
+}
+
+/** Resume d'une commande pour l'affichage dans le panneau. */
+function orderCard(order) {
+  if (!order?.reference) return null;
+  return {
+    reference: order.reference,
+    url: order.url,
+    source: order.source,
+    matchedBy: order.matchedBy,
+    verified: order.verified,
+    ambiguous: order.ambiguous,
+    fulfillment: order.fulfillment,
+    status: order.status,
+    items: order.items,
+    totalAmount: order.totalAmount,
+    currency: order.currency,
+    createdAt: order.createdAt,
+    carrier: order.carrier,
+    trackingNumber: order.trackingNumber,
+    trackingUrl: order.trackingUrl,
+    deliveryMode: order.deliveryMode,
+    shipByDate: order.shipByDate,
+    siblingOrders: order.siblingOrders,
+    score: order.score,
+  };
+}
+
+/**
+ * Rattache un pseudo client a une commande.
+ * Corps : { customerName, reference }
+ *
+ * C'est l'acte par lequel un salarie affirme « cette commande est a ce
+ * client ». Il est journalise : c'est lui qui autorise ensuite l'envoi
+ * automatique d'un numero de suivi.
+ */
+async function linkOrder(req, res) {
+  const body = await readJson(req);
+  const customerName = String(body.customerName || '').trim();
+  const reference = String(body.reference || '').trim();
+  if (!customerName || !reference) {
+    return send(res, 400, { error: 'bad_request', message: 'customerName et reference requis' });
+  }
+  if (!catalog.configured && catalog.orders.size === 0) {
+    return send(res, 409, {
+      error: 'whatnot_not_configured',
+      message: 'API Whatnot non configuree : renseignez WHATNOT_API_TOKEN dans .env',
+    });
+  }
+
+  let order;
+  try {
+    order = await catalog.fetch(reference);
+  } catch (err) {
+    return send(res, 502, { error: 'whatnot_unreachable', message: err.message });
+  }
+  if (!order) {
+    return send(res, 404, {
+      error: 'order_not_found',
+      message: `Aucune commande « ${reference} » dans cette boutique`,
+    });
+  }
+
+  const created = await links.link(customerName, order.id, 'manual');
+  await catalog.ensureDetails(order.id).catch(() => {});
+  await store.record({
+    type: 'link',
+    at: new Date().toISOString(),
+    action: created ? 'link' : 'link_exists',
+    customerName,
+    orderId: order.id,
+  });
+  return send(res, 200, {
+    ok: true,
+    created,
+    order: orderCard({ ...catalog.contextFor(order.id), matchedBy: 'link', verified: true }),
   });
 }
 

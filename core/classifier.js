@@ -94,6 +94,14 @@ export const OUTPUT_SCHEMA = {
   additionalProperties: false,
 };
 
+/** Etat d'avancement, formule pour le modele. */
+const FULFILLMENT_FR = {
+  pending: 'payee, pas encore remise au transporteur',
+  shipped: 'remise au transporteur, en cours d\'acheminement',
+  delivered: 'annoncee livree par le transporteur',
+  cancelled: 'annulee',
+};
+
 /** Catalogue des intentions injecte dans le prompt systeme. */
 function intentCatalogue() {
   return INTENT_KEYS.map((key) => `- ${key} : ${INTENTS[key].label}`).join('\n');
@@ -142,8 +150,10 @@ export function userMessage({ thread, order = {} }) {
 
   const orderLines = Object.entries({
     reference: order.reference,
+    avancement: FULFILLMENT_FR[order.fulfillment],
     statut: order.status,
     montant: order.totalAmount,
+    livraison: order.deliveryMode,
     transporteur: order.carrier,
     suivi: order.trackingNumber,
     'expedie le': order.shippedAt,
@@ -157,7 +167,11 @@ export function userMessage({ thread, order = {} }) {
 ${transcript || '(aucun message lisible)'}
 
 Contexte commande connu :
-${orderLines.length ? orderLines.join('\n') : '(aucune commande rattachee)'}
+${orderLines.length ? orderLines.join('\n') : '(aucune commande rattachee)'}${
+    order.verified === false
+      ? '\n(Commande retrouvee grace au numero cite par le client ; son appartenance a ce client n\'est pas confirmee.)'
+      : ''
+  }
 
 Classe le dernier message du client.`;
 }

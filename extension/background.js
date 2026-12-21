@@ -68,6 +68,8 @@ const HANDLERS = {
   setConfig: (payload) => relay('/v1/config', { method: 'POST', body: payload }),
   triage: (payload) => relay('/v1/triage', { method: 'POST', body: payload }),
   outcome: (payload) => relay('/v1/outcome', { method: 'POST', body: payload }),
+  link: (payload) => relay('/v1/link', { method: 'POST', body: payload }),
+  whatnot: () => relay('/v1/whatnot'),
   stats: () => relay('/v1/stats'),
   audit: () => relay('/v1/audit?limit=50'),
 };

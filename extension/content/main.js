@@ -186,6 +186,7 @@
         adapter.fillComposer(decision.reply?.text || decision.draft || '');
         state.decision = null;
       },
+      onLink: (reference) => linkOrder(decision, reference, current),
       onIgnore: () => {
         reportOutcome(decision.decisionId, 'cancelled', current.threadId);
         panel.renderMessage('Conversation laissee de cote.', 'muted');
@@ -204,6 +205,35 @@
     } else if (decision.action === 'escalate') {
       panel.expand();
     }
+  }
+
+  // -------------------------------------------------------- rattachement
+
+  /**
+   * Rattache le client a une commande, puis relance l'analyse : avec une
+   * commande verifiee, une reponse bloquee par « identite non confirmee » peut
+   * devenir envoyable.
+   */
+  async function linkOrder(decision, reference, thread) {
+    if (!thread.customerName) {
+      panel.flash('Nom du client introuvable : calibrez l\'interface');
+      return;
+    }
+    // On accepte un lien du dashboard colle tel quel.
+    const fromUrl = String(reference).match(/\/orders\/([A-Za-z0-9_-]{8,})/);
+    const res = await call('link', {
+      customerName: thread.customerName,
+      reference: fromUrl ? fromUrl[1] : String(reference).trim(),
+    });
+    if (!res.ok) {
+      panel.flash(res.error || 'Rattachement impossible');
+      return;
+    }
+    // La decision en cours est remplacee par une nouvelle analyse.
+    reportOutcome(decision.decisionId, 'cancelled', thread.threadId);
+    state.decision = null;
+    panel.flash(`Commande #${res.data.order.reference} rattachee`);
+    runTriage({ manual: true });
   }
 
   // ---------------------------------------------------------------- envoi

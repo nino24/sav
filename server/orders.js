@@ -262,6 +262,21 @@ export async function lookup({ customerName, reference } = {}) {
   return {};
 }
 
+/**
+ * Toutes les commandes de l'export pour ce pseudo, de la plus recente a la plus
+ * ancienne. C'est l'export qui porte l'identite de l'acheteur, que l'API
+ * Whatnot ne renvoie pas : croise avec le catalogue, il rend le rapprochement
+ * client <-> commande automatique.
+ * @param {{customerName?: string}} query
+ * @returns {Promise<object[]>}
+ */
+export async function lookupAll({ customerName } = {}) {
+  if (!customerName) return [];
+  const data = await reload();
+  const key = String(customerName).toLowerCase().replace(/^@/, '').trim();
+  return (data.byBuyer.get(key) || []).map((order) => ({ ...order, matchedBy: 'buyer' }));
+}
+
 /** Diagnostic : ce que le relais a compris de l'export. */
 export async function describeMapping() {
   const data = await reload();

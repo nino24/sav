@@ -36,6 +36,7 @@ test('chaque gabarit AUTO existe en francais', () => {
 test('les placeholders des gabarits sont tous alimentes par buildValues', () => {
   const known = new Set([
     'greeting',
+    'shippedLine',
     'sellerName',
     'shopName',
     'carrier',
@@ -276,4 +277,193 @@ test('trackingUrlFor rend une chaine vide si le transporteur est inconnu', () =>
 
 test('trackingUrlFor encode le numero de suivi', () => {
   assert.match(trackingUrlFor('Colissimo', 'A B/C'), /A%20B%2FC/);
+});
+
+// =====================================================================
+// Briques de l'integration API Whatnot
+// =====================================================================
+
+import {
+  CARRIERS,
+  carrierLabel,
+  carrierTrackingUrl,
+  serviceKind,
+  serviceLabel,
+} from '../core/carriers.js';
+import {
+  normalizeParty,
+  normalizeOrder,
+  normalizeShipment,
+  slugFromUrl,
+  fulfillmentOf,
+  formatDeadline,
+  buildOrderContext,
+} from '../core/order-context.js';
+import { extractReferences, titleMatchScore, significantTokens } from '../core/references.js';
+import { shippedLine } from '../core/templates.js';
+import { usesOrderData } from '../core/guardrails.js';
+
+/** Enumeration `carrier` de l'API Whatnot, relevee sur le schema reel. */
+const API_CARRIERS = [
+  'abf_byol', 'australia_post', 'austrian_post_byol', 'bluegrace_byol', 'canada_post', 'chitchats',
+  'chronopost', 'colissimo', 'deutsche_post', 'dhl', 'dhl_au', 'dhl_be_nl', 'dhl_de', 'dhl_fr',
+  'dhl_gb', 'dpd_de', 'dpd_uk', 'estes_byol', 'fedex', 'freight_quote_byol', 'gls', 'gofo',
+  'hermes_uk', 'kuehne_nagel_byol', 'la_poste', 'mondial_relay', 'post_nl', 'royal_mail', 'uniuni',
+  'ups', 'usps', 'xpo_byol',
+];
+
+test('transporteurs : chaque code de l\'API a un libelle', () => {
+  for (const code of API_CARRIERS) {
+    assert.ok(CARRIERS[code]?.label, `libelle manquant pour ${code}`);
+  }
+});
+
+test('transporteurs : les transporteurs francais courants ont un lien de suivi', () => {
+  for (const code of ['colissimo', 'la_poste', 'mondial_relay', 'chronopost', 'gls', 'ups', 'dhl_fr']) {
+    assert.match(carrierTrackingUrl(code, 'ABC123'), /^https:\/\/.+ABC123/, code);
+  }
+});
+
+test('transporteurs : pas de lien invente pour le fret ou un code inconnu', () => {
+  assert.equal(carrierTrackingUrl('xpo_byol', '1'), '');
+  assert.equal(carrierTrackingUrl('transporteur_futur', '1'), '');
+  assert.equal(carrierTrackingUrl('colissimo', ''), '');
+  assert.equal(carrierTrackingUrl('', '1'), '');
+});
+
+test('transporteurs : le numero de suivi est encode dans l\'URL', () => {
+  assert.match(carrierTrackingUrl('colissimo', 'A B/C'), /A%20B%2FC/);
+});
+
+test('transporteurs : un code inconnu reste lisible', () => {
+  assert.equal(carrierLabel('nouveau_transporteur'), 'Nouveau Transporteur');
+  assert.equal(carrierLabel('xyz_byol'), 'XYZ');
+  assert.equal(carrierLabel(''), '');
+});
+
+test('transporteurs : nature du service de livraison', () => {
+  assert.equal(serviceKind('colissimo_pick_up_point'), 'pickup_point');
+  assert.equal(serviceKind('mondial_relay_pick_up_point'), 'pickup_point');
+  assert.equal(serviceKind('colissimo_home_c2c'), 'home');
+  assert.equal(serviceKind('express'), '');
+  assert.equal(serviceLabel('colissimo_pick_up_point'), 'en point relais');
+  assert.equal(serviceLabel(''), '');
+});
+
+test('contexte : identite lue quelle que soit la forme renvoyee', () => {
+  assert.equal(normalizeParty(null), null);
+  assert.equal(normalizeParty({}), null);
+  assert.deepEqual(normalizeParty({ id: 7, username: 'marie' }), { id: '7', username: 'marie', name: '' });
+  assert.equal(normalizeParty({ display_name: 'Marie L.' }).name, 'Marie L.');
+});
+
+test('contexte : normalisation d\'une commande et d\'un colis reels', () => {
+  const order = normalizeOrder({
+    id: '1700000001',
+    url: 'https://www.whatnot.com/dashboard/orders/Aa1Bb2Cc3Dd4Ee5Ff6Gg7H',
+    status: 'pending_fulfillment',
+    buyer: null,
+    amounts: { total: { amount: '4', currency: 'EUR' } },
+    created_at: '2026-12-20T21:18:54.874Z',
+    cancelled_at: null,
+  });
+  assert.equal(order.slug, 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7H');
+  assert.equal(order.totalAmount, 4);
+  assert.equal(order.buyer, null);
+
+  const shipment = normalizeShipment({
+    id: '44000001',
+    status: 'delivered',
+    recipient: null,
+    tracking: { carrier: 'colissimo', service: 'colissimo_home_c2c', tracking_code: '8J00000000017' },
+    required_actions: [],
+  });
+  assert.equal(shipment.trackingCode, '8J00000000017');
+  assert.equal(shipment.carrierCode, 'colissimo');
+});
+
+test('contexte : identifiant extrait de l\'URL du dashboard', () => {
+  assert.equal(slugFromUrl('https://www.whatnot.com/dashboard/orders/Aa1Bb2Cc3Dd4Ee5Ff6Gg7H'), 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7H');
+  assert.equal(slugFromUrl('https://www.whatnot.com/dashboard/orders/abc12345?tab=1'), 'abc12345');
+  assert.equal(slugFromUrl(''), '');
+  assert.equal(slugFromUrl('https://www.whatnot.com/dashboard/shipments/xyz'), '');
+});
+
+test('contexte : avancement deduit des faits, pas des libelles', () => {
+  assert.equal(fulfillmentOf({ cancelledAt: '2026-01-01' }, { trackingCode: 'X' }), 'cancelled');
+  assert.equal(fulfillmentOf({ status: 'cancelled' }, null), 'cancelled');
+  assert.equal(fulfillmentOf({}, { status: 'delivered', trackingCode: 'X' }), 'delivered');
+  assert.equal(fulfillmentOf({}, { status: 'statut_inconnu', trackingCode: 'X' }), 'shipped');
+  assert.equal(fulfillmentOf({}, { status: 'created', trackingCode: '' }), 'pending');
+  assert.equal(fulfillmentOf({ status: 'pending_fulfillment' }, null), 'pending');
+});
+
+test('contexte : la date limite designe le bon jour', () => {
+  // 23:00 UTC = minuit a Paris : c'est la FIN du lundi 21, pas le mardi 22.
+  assert.equal(formatDeadline('2026-12-21T23:00:00.000Z', 'fr'), 'lundi 21 décembre');
+  assert.equal(formatDeadline('2026-12-21T23:00:00.000Z', 'en'), 'Monday 21 December');
+  // Heure d'ete : minuit a Paris = 22:00 UTC.
+  assert.equal(formatDeadline('2026-07-14T22:00:00.000Z', 'fr'), 'mardi 14 juillet');
+  assert.equal(formatDeadline('pas une date', 'fr'), '');
+});
+
+test('contexte : la date limite disparait une fois le colis parti', () => {
+  const order = { id: '1', items: [] };
+  const base = { id: 's', carrierCode: 'colissimo', service: '', requiredActions: [], dropoffDue: '2026-12-21T23:00:00.000Z' };
+  const pending = buildOrderContext({ order, shipments: [{ ...base, status: 'created', trackingCode: '' }] });
+  assert.equal(pending.shipByDate, 'lundi 21 décembre');
+  const shipped = buildOrderContext({ order, shipments: [{ ...base, status: 'x', trackingCode: 'T1' }] });
+  assert.equal(shipped.shipByDate, '');
+  assert.equal(shipped.trackingNumber, 'T1');
+});
+
+test('contexte : quantites dans le resume des articles', () => {
+  const context = buildOrderContext({
+    order: { id: '1' },
+    items: [{ title: 'mug Evoli', quantity: 2 }, { title: 'bol', quantity: 1 }],
+  });
+  assert.equal(context.items, '2 × mug Evoli, bol');
+});
+
+test('references : numero de commande, lien du dashboard, identifiant opaque', () => {
+  assert.deepEqual(extractReferences('ma commande 1700000001 svp'), ['1700000001']);
+  assert.deepEqual(
+    extractReferences('voir https://www.whatnot.com/dashboard/orders/Aa1Bb2Cc3Dd4Ee5Ff6Gg7H'),
+    ['Aa1Bb2Cc3Dd4Ee5Ff6Gg7H'],
+  );
+  assert.deepEqual(extractReferences('ref Aa1Bb2Cc3Dd4Ee5Ff6Gg7H merci'), ['Aa1Bb2Cc3Dd4Ee5Ff6Gg7H']);
+});
+
+test('references : un numero de telephone ou un prix n\'est pas une commande', () => {
+  assert.deepEqual(extractReferences('appelez-moi au 0612345678'), []);
+  assert.deepEqual(extractReferences('j\'ai paye 12,50 euros le 21/12/2026'), []);
+  assert.deepEqual(extractReferences(''), []);
+  assert.deepEqual(extractReferences(undefined), []);
+});
+
+test('references : pas de doublon', () => {
+  assert.deepEqual(extractReferences('1700000001 oui la 1700000001'), ['1700000001']);
+});
+
+test('references : ressemblance entre un titre d\'article et un message', () => {
+  assert.equal(titleMatchScore('bol pokémon', 'mon BOL Pokemon est cassé'), 1);
+  assert.equal(titleMatchScore('carte Dracaufeu PSA 9', 'ou est mon colis'), 0);
+  assert.equal(titleMatchScore('', 'quoi que ce soit'), 0);
+  assert.deepEqual(significantTokens('Le lot de 3 cartes pour mon fils'), ['cartes', 'fils']);
+});
+
+test('gabarits : phrase d\'expedition selon le mode de livraison et la langue', () => {
+  assert.match(shippedLine('pickup_point', 'fr'), /point relais/);
+  assert.match(shippedLine('home', 'fr'), /domicile/);
+  assert.equal(shippedLine('', 'fr'), 'Votre commande est bien partie.');
+  assert.match(shippedLine('pickup_point', 'en'), /pickup point/);
+  assert.equal(shippedLine(undefined, 'en'), 'Your order has shipped.');
+});
+
+test('garde-fous : quelles intentions divulguent des donnees de commande', () => {
+  assert.equal(usesOrderData('order_status'), true);
+  assert.equal(usesOrderData('shipping_delay'), true);
+  assert.equal(usesOrderData('greeting_thanks'), false);
+  assert.equal(usesOrderData('invoice_request'), false);
+  assert.equal(usesOrderData('combined_shipping'), false);
 });

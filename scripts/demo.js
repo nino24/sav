@@ -16,6 +16,10 @@ import { readFile } from 'node:fs/promises';
 import * as configStore from '../server/config.js';
 import * as orders from '../server/orders.js';
 import { classify } from '../server/anthropic.js';
+import { WhatnotClient } from '../server/whatnot.js';
+import { Catalog } from '../server/catalog.js';
+import { Links } from '../server/links.js';
+import { resolveOrder } from '../server/resolve.js';
 import { decide } from '../core/policy.js';
 
 try {
@@ -40,6 +44,9 @@ function parseArgs(argv) {
   return out;
 }
 
+let catalog;
+let links;
+
 async function runScenario({ label, customerName, messages, order: providedOrder }, config) {
   const thread = {
     customerName,
@@ -51,7 +58,17 @@ async function runScenario({ label, customerName, messages, order: providedOrder
     escalated: false,
   };
 
-  const order = providedOrder ?? (await orders.lookup({ customerName }));
+  // Meme rapprochement que le relais : API Whatnot, liens, export CSV.
+  const resolution = providedOrder
+    ? { order: providedOrder, candidates: [] }
+    : await resolveOrder({
+        customerName,
+        text: messages.filter((m) => m.author === 'customer').map((m) => m.text).join('\n'),
+        catalog,
+        links,
+        csvLookupAll: orders.lookupAll,
+      });
+  const order = resolution.order;
   const { classification, usage, model } = await classify({ thread, order, config });
   const decision = decide({
     classification,
@@ -74,9 +91,20 @@ async function runScenario({ label, customerName, messages, order: providedOrder
   );
   console.log(`Resume   : ${classification.summary}`);
   if (order.reference) {
-    console.log(`Commande : ${order.reference} (${order.matchedBy || 'fournie'}) — ${order.status || 'statut inconnu'}`);
+    const certainty = order.verified === false ? ', appartenance NON verifiee' : '';
+    console.log(
+      `Commande : ${order.reference} (${order.matchedBy || 'fournie'}${certainty}) — ` +
+        `${order.fulfillment || order.status || 'statut inconnu'}` +
+        (order.trackingNumber ? ` — ${order.carrier} ${order.trackingNumber}` : ''),
+    );
   } else {
-    console.log('Commande : aucune trouvee dans data/orders.csv');
+    console.log('Commande : aucune rattachee a ce client');
+    for (const c of resolution.candidates || []) {
+      console.log(`           proposition #${c.reference} — ${c.items} (ressemblance ${c.score})`);
+    }
+  }
+  if (decision.reroutedFrom) {
+    console.log(`Reroutage: ${decision.reroutedFrom} -> ${decision.intent} (colis pas encore parti)`);
   }
 
   if (decision.reasons.length) {
@@ -121,6 +149,23 @@ async function main() {
       'ANTHROPIC_API_KEY absent. Definissez-le dans .env ou dans l\'environnement, ou connectez-vous avec `ant auth login`.',
     );
     process.exit(1);
+  }
+
+  // Catalogue Whatnot : synchronise une fois si un jeton est present.
+  catalog = new Catalog({
+    client: new WhatnotClient(configStore.whatnotEnv()),
+    dataDir: configStore.DATA_DIR,
+    timeZone: config.timeZone,
+    window: config.whatnotSyncWindow,
+    requestBudget: config.whatnotRequestBudget,
+  });
+  links = new Links({ dataDir: configStore.DATA_DIR });
+  await catalog.load();
+  await links.load();
+  if (catalog.configured) {
+    process.stdout.write('Synchronisation du catalogue Whatnot… ');
+    const report = await catalog.sync();
+    console.log(report.error ? `echec (${report.error})` : `${catalog.orders.size} commande(s)`);
   }
 
   let scenarios;
