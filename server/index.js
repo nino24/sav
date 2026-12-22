@@ -26,6 +26,11 @@ import { HistoryStore } from './history.js';
 import { ProposalStore } from './proposals.js';
 import { runAnalysis, lastAnalysis } from './analysis-run.js';
 import { redact } from '../core/redact.js';
+import { scrubMessage, parseAge } from '../core/history.js';
+import { followUp } from '../core/followup.js';
+import { conversationsCsv, repliesCsv, readJournal } from './export.js';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { VARIABLES, renderLibrary, renderTemplate, validateTemplate } from '../core/replies.js';
 import { buildValues } from '../core/templates.js';
 import { classify, historyLlm, RefusalError } from './anthropic.js';
@@ -46,6 +51,16 @@ try {
 }
 
 const config = await configStore.load();
+
+/** Empreinte d'une conversation : la meme dans le journal et dans l'historique. */
+const threadKeyOf = (threadId) => identityKey(threadId, configStore.DATA_DIR);
+/** Texte pret a etre journalise : ni pseudo, ni prenom, ni e-mail, ni telephone. */
+const journalText = (text, pseudo = '', author = 'shop', max = 2000) =>
+  truncate(scrubMessage(String(text ?? ''), pseudo, (t) => redact(t).text, { author }), max);
+
+// Un journal ecrit par une version anterieure peut porter des identifiants de
+// conversation en clair : on le met en conformite avant toute lecture.
+const cleanedJournal = await store.pseudonymizeJournal(threadKeyOf, (text, pseudo) => journalText(text, pseudo, 'customer', 4000));
 const hydrated = await store.hydrate();
 
 // API Whatnot : catalogue local des commandes et colis, synchronise en
@@ -68,6 +83,31 @@ await replies.load();
 const history = new HistoryStore({ dataDir: configStore.DATA_DIR });
 const proposals = new ProposalStore({ dataDir: configStore.DATA_DIR });
 await history.load();
+/** Conversations non lues vues a la derniere collecte (anciennetes seules). */
+const UNREAD_PATH = path.join(configStore.DATA_DIR, 'unread.json');
+let unread = null;
+try {
+  unread = JSON.parse(await readFile(UNREAD_PATH, 'utf8'));
+} catch {
+  // Pas encore de collecte.
+}
+
+async function saveUnread(ages) {
+  const days = ages.map((age) => parseAge(age)).map((ms) => (ms === null ? null : Math.floor(ms / 86400000)));
+  const knownDays = days.filter((d) => d !== null);
+  unread = {
+    at: new Date().toISOString(),
+    count: ages.length,
+    underOneDay: knownDays.filter((d) => d < 1).length,
+    oneToSevenDays: knownDays.filter((d) => d >= 1 && d <= 7).length,
+    overSevenDays: knownDays.filter((d) => d > 7).length,
+    unknownAge: days.length - knownDays.length,
+    oldestDays: knownDays.length ? Math.max(...knownDays) : null,
+  };
+  await mkdir(configStore.DATA_DIR, { recursive: true });
+  await writeFile(UNREAD_PATH, JSON.stringify(unread, null, 2), 'utf8');
+}
+
 /** Analyse en cours ou derniere analyse lancee depuis les options. */
 const analysisJob = { state: 'idle', progress: '', startedAt: null, finishedAt: null, error: null, summary: null };
 
@@ -102,6 +142,9 @@ const server = createServer((req, res) => {
 server.listen(config.port, HOST, () => {
   console.log(`[sav] relais pret sur http://${HOST}:${config.port}`);
   console.log(`[sav] journal d'audit : ${store.AUDIT_PATH} (${hydrated.lines} ligne(s) relues)`);
+  if (cleanedJournal.rewritten) {
+    console.log(`[sav] journal : ${cleanedJournal.rewritten} ancienne(s) ligne(s) nettoyee(s) (identifiants de conversation remplaces par des empreintes)`);
+  }
   console.log(`[sav] jeton d'acces  : ${config.token}`);
   console.log('[sav] Copiez ce jeton dans les options de l\'extension Chrome.');
   if (catalog.configured) {
@@ -216,6 +259,27 @@ async function handle(req, res) {
       const cleared = await history.clear();
       await store.record({ type: 'history_reset', at: new Date().toISOString(), threads: cleared });
       return send(res, 200, { ok: true, cleared });
+    }
+    case 'POST /v1/history/unread': {
+      // Conversations non lues croisees pendant une collecte : jamais ouvertes,
+      // on ne garde que leur anciennete.
+      const body = await readJson(req);
+      await saveUnread(Array.isArray(body.ages) ? body.ages.slice(0, 2000) : []);
+      return send(res, 200, { ok: true, unread });
+    }
+    case 'GET /v1/followup':
+      return send(res, 200, { ...followUp(history.all(), Date.now(), { months: Number(url.searchParams.get('months')) || 6 }), unread });
+    case 'GET /v1/export': {
+      const what = url.searchParams.get('what') === 'replies' ? 'replies' : 'conversations';
+      const day = new Date().toISOString().slice(0, 10);
+      const content =
+        what === 'replies' ? repliesCsv(await readJournal(store.AUDIT_PATH)) : conversationsCsv(history.all(), Date.now());
+      await store.record({ type: 'export', at: new Date().toISOString(), what });
+      return send(res, 200, {
+        filename: `sav-${what === 'replies' ? 'reponses' : 'conversations'}-${day}.csv`,
+        rows: content.split('\r\n').length - 2,
+        content,
+      });
     }
     case 'POST /v1/history/known': {
       const body = await readJson(req, MAX_HISTORY_BYTES);
@@ -346,8 +410,11 @@ function describeLlmError(err) {
  */
 async function triage(req, res, current) {
   const body = await readJson(req);
-  const threadId = String(body.threadId || '').trim();
-  if (!threadId) return send(res, 400, { error: 'bad_request', message: 'threadId requis' });
+  const rawThreadId = String(body.threadId || '').trim();
+  if (!rawThreadId) return send(res, 400, { error: 'bad_request', message: 'threadId requis' });
+  // L'identifiant lu dans la page peut contenir le pseudo du client : tout le
+  // relais travaille sur son empreinte.
+  const threadId = threadKeyOf(rawThreadId);
 
   const messages = Array.isArray(body.thread?.messages) ? body.thread.messages : [];
   if (messages.length === 0) {
@@ -413,7 +480,9 @@ async function triage(req, res, current) {
       decisionId,
       at: new Date(nowMs).toISOString(),
       threadId,
-      ...summarizeDecision(decision),
+      customerKey: customerKey(thread.customerName),
+      lastCustomerMessage: journalText(thread.lastCustomerMessage, thread.customerName, 'customer', 500),
+      ...summarizeDecision(decision, thread.customerName),
       order: auditOrder(order),
       error: err.message,
     });
@@ -466,8 +535,8 @@ async function triage(req, res, current) {
     // Le journal dit « le meme client », jamais son pseudo ; l'extrait du
     // message est masque (e-mail, telephone, moyens de paiement).
     customerKey: customerKey(thread.customerName),
-    lastCustomerMessage: truncate(redact(thread.lastCustomerMessage).text, 500),
-    ...summarizeDecision(decision),
+    lastCustomerMessage: journalText(thread.lastCustomerMessage, thread.customerName, 'customer', 500),
+    ...summarizeDecision(decision, thread.customerName),
     classification: classified.classification,
     order: auditOrder(order),
     usage: classified.usage,
@@ -674,7 +743,7 @@ async function outcome(req, res) {
   }
 
   const stashed = store.takePending(decisionId) || {};
-  const threadId = body.threadId || stashed.threadId;
+  const threadId = stashed.threadId || (body.threadId ? threadKeyOf(String(body.threadId)) : undefined);
 
   await store.record({
     type: 'outcome',
@@ -684,7 +753,7 @@ async function outcome(req, res) {
     action: stashed.action,
     intent: stashed.intent,
     status,
-    sentText: body.sentText ? truncate(redact(body.sentText).text, 2000) : undefined,
+    sentText: body.sentText ? journalText(body.sentText) : undefined,
     // Reponse enregistree choisie par le salarie (ou 'ai' pour la redaction
     // du modele) : c'est ce qui dira quels textes servent vraiment.
     replyId: body.replyId ? String(body.replyId).slice(0, 80) : undefined,
@@ -694,7 +763,7 @@ async function outcome(req, res) {
   return send(res, 200, { ok: true });
 }
 
-function summarizeDecision(decision) {
+function summarizeDecision(decision, customerName = '') {
   return {
     action: decision.action,
     intent: decision.intent,
@@ -702,7 +771,7 @@ function summarizeDecision(decision) {
     reasons: decision.reasons,
     blockedBy: decision.blockedBy,
     priority: decision.priority,
-    replyText: decision.reply?.text,
+    replyText: decision.reply?.text ? journalText(decision.reply.text, customerName) : undefined,
     replyId: decision.reply?.id || decision.replyId,
     draftSource: decision.draftSource,
     reroutedFrom: decision.reroutedFrom,

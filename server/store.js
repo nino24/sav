@@ -12,7 +12,7 @@
  * lisible avec `grep`.
  */
 
-import { appendFile, readFile, mkdir } from 'node:fs/promises';
+import { appendFile, readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { createReadStream, existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -119,6 +119,46 @@ function bumpHourly(ms) {
  * le meme resultat qu'une fois, sinon les compteurs derivent et le garde-fou
  * anti-boucle laisse passer une seconde reponse automatique.
  */
+/**
+ * Met un ancien journal en conformite avec la regle « aucune donnee acheteur
+ * dans les fichiers ». Les premieres versions y ecrivaient l'identifiant de
+ * conversation tel que lu dans la page ; sur une messagerie sans identifiant
+ * dans l'adresse, c'est « name:<pseudo> ». Chaque identifiant devient une
+ * empreinte, et les textes sont nettoyes du pseudo et du prenom.
+ *
+ * @param {(threadId: string) => string} keyOf  empreinte d'un identifiant
+ * @param {(text: string, pseudo: string) => string} scrub nettoyage d'un texte
+ * @returns {Promise<{rewritten: number}>} nombre de lignes corrigees
+ */
+export async function pseudonymizeJournal(keyOf, scrub) {
+  if (!existsSync(AUDIT_PATH)) return { rewritten: 0 };
+  const content = await readFile(AUDIT_PATH, 'utf8');
+  let rewritten = 0;
+  const lines = content.split('\n').map((line) => {
+    if (!line.trim()) return line;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      return line;
+    }
+    if (!entry.threadId || /^[0-9a-f]{24}$/.test(entry.threadId)) return line;
+    const pseudo = /^name:/.test(entry.threadId) ? entry.threadId.slice(5) : '';
+    for (const field of ['lastCustomerMessage', 'replyText', 'sentText']) {
+      if (typeof entry[field] === 'string') entry[field] = scrub(entry[field], pseudo);
+    }
+    entry.threadId = keyOf(entry.threadId);
+    rewritten += 1;
+    return JSON.stringify(entry);
+  });
+  if (rewritten > 0) {
+    const tmp = `${AUDIT_PATH}.tmp`;
+    await writeFile(tmp, lines.join('\n'), 'utf8');
+    await rename(tmp, AUDIT_PATH);
+  }
+  return { rewritten };
+}
+
 export async function hydrate() {
   threads.clear();
   const nowHour = hourKey(Date.now());

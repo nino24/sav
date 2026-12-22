@@ -79,7 +79,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outils en ligne de commande : calibrage des seuils, diagnostic de l'API, analyse de l'historique. |
-| `test/` | 267 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 278 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -587,6 +587,60 @@ Seuls des textes déjà nettoyés sont transmis au modèle.
 Rien n'est activé automatiquement, et l'analyse ne modifie ni la bibliothèque ni la
 liste des demandes envoyables seules.
 
+## Suivi des dossiers et exports CSV
+
+L'historique collecté sert aussi à voir **où en sont vos dossiers** et à **sortir les
+données** pour les travailler ailleurs. Options de l'extension, rubrique « Suivi et
+export ».
+
+### Le suivi
+
+Chaque conversation reçoit un état, calculé sans modèle :
+
+| État | Règle |
+|---|---|
+| **En attente de la boutique** | le client a écrit en dernier — sauf simple « merci » après une réponse |
+| **En attente du client** | votre dernier message lui demandait quelque chose (question, bordereau, photo) |
+| **Clos** | réponse donnée sans rien demander, ou remerciement du client |
+
+et une ancienneté : moins d'un jour, 1 à 7 jours, **plus de 7 jours** (le dossier oublié).
+L'attente court depuis le premier message resté sans réponse. La liste des dossiers en
+attente donne, pour chacun, une référence, le dernier message du client et le vôtre.
+
+Trois limites à connaître :
+
+- **le suivi date de la dernière collecte** : relancez-la pour le mettre à jour (elle ne
+  relit que ce qui a changé) ;
+- **les conversations non lues ne sont pas ouvertes**, donc pas lues : le suivi indique
+  seulement combien la collecte en a croisé, et depuis quand elles attendent ;
+- **aucun pseudo n'est conservé** : un dossier se retrouve par sa référence et son
+  contenu, pas par le nom du client. Les dates sont au jour près.
+
+### Les exports
+
+| Fichier | Contenu |
+|---|---|
+| `sav-conversations-AAAA-MM-JJ.csv` | une ligne par message collecté : référence de la conversation, rang, date, auteur, texte, état et ancienneté du dossier |
+| `sav-reponses-AAAA-MM-JJ.csv` | une ligne par demande traitée avec l'outil : type de demande, ce que l'outil proposait, ce qui est parti (telle quelle, modifiée, écrite par un salarié), réponse enregistrée utilisée, motifs de blocage, textes |
+
+La même référence désigne une conversation dans les deux fichiers. Ils s'ouvrent dans
+Excel (point-virgule, UTF-8), et ne contiennent ni pseudo, ni prénom, ni e-mail, ni
+téléphone, ni adresse. Le nettoyage est automatique, donc pas infaillible : relisez
+quelques lignes avant de transmettre un fichier pour la première fois.
+
+En ligne de commande : `npm run history:export` écrit les deux fichiers dans
+`data/exports/`.
+
+### Alimenter l'outil dans la durée
+
+Rien à saisir : une collecte régulière (une fois par semaine, par exemple) ajoute les
+nouveaux échanges, et le journal enregistre de lui-même chaque demande traitée avec
+l'outil. Un export des deux fichiers, à intervalle régulier, donne la matière pour ajuster
+la typologie, les réponses enregistrées et les seuils d'envoi automatique à partir de cas
+réels plutôt que d'hypothèses.
+
+---
+
 ## Les garde-fous
 
 C'est le cœur du produit. Un seul garde-fou qui déclenche suffit à empêcher l'envoi
@@ -662,8 +716,13 @@ curl -X POST -H "x-sav-token: VOTRE_JETON" -H 'content-type: application/json' \
 ## Journal d'audit et statistiques
 
 Chaque décision et chaque résultat sont écrits en JSONL dans `data/audit.jsonl`, une
-ligne par événement, jamais modifiée. C'est ce qui permet de répondre à « pourquoi ce
-message est-il parti tout seul ? » trois semaines plus tard.
+ligne par événement. C'est ce qui permet de répondre à « pourquoi ce message est-il parti
+tout seul ? » trois semaines plus tard.
+
+Une conversation y est désignée par une **empreinte**, jamais par son identifiant lu dans
+la page (qui, sur Whatnot, contient le pseudo du client), et les textes y sont nettoyés
+du pseudo et du prénom. Un journal écrit par une version antérieure à la 1.5 est mis en
+conformité au démarrage du relais : c'est la seule réécriture que ce fichier connaisse.
 
 ```bash
 # les 20 dernières décisions
@@ -747,6 +806,9 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `GET /v1/history` | état de l'historique collecté et de l'analyse en cours |
 | `POST /v1/history` | enregistre une conversation lue par le collecteur (nettoyée avant écriture) |
 | `POST /v1/history/reset` | efface l'historique collecté |
+| `POST /v1/history/unread` | anciennetés des conversations non lues croisées par la collecte |
+| `GET /v1/followup` | suivi des dossiers : en attente de la boutique, du client, clos |
+| `GET /v1/export?what=conversations\|replies` | export CSV de l'historique ou du journal des réponses |
 | `POST /v1/history/known` | pour des lignes de la liste des conversations : déjà collectées ou non, et date du dernier message |
 | `POST /v1/history/preview` | lit une conversation sans l'enregistrer (essai avant collecte) |
 | `POST /v1/history/analyze` · `GET /v1/history/analysis` | lance l'analyse en tâche de fond (`{months, llm}`) · son état et le dernier résultat |
@@ -827,7 +889,7 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 ## Tests
 
 ```bash
-npm test    # 267 tests, ~2 s, aucun appel réseau
+npm test    # 278 tests, ~2 s, aucun appel réseau
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

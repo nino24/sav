@@ -76,6 +76,9 @@
     const cutoff = Date.now() - months * 30.44 * DAY;
     const processed = new Set();
     const usedIds = new Set();
+    // Anciennete des conversations non lues croisees : jamais ouvertes, elles
+    // comptent quand meme dans le suivi (« N demandes attendent d'etre lues »).
+    const unreadAges = [];
     // Formes des dates que le relais n'a pas su lire (diagnostic).
     const dateShapes = new Set();
     let oldStreak = 0;
@@ -144,6 +147,7 @@
           // Une conversation non lue reste non lue : on ne l'ouvre pas.
           if (item.unread) {
             stats.unread += 1;
+            unreadAges.push(String(item.age || '').slice(0, 24));
             continue;
           }
           if (known[i]) {
@@ -237,6 +241,7 @@
           await pause();
         }
       }
+      if (adapter.health().detectsUnread) await call('historyUnread', { ages: unreadAges });
       return { reason, stats };
     } catch (err) {
       return { reason: 'error', stats, error: err.message };

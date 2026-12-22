@@ -496,3 +496,90 @@ function initHistory() {
 }
 
 initHistory();
+
+// ----------------------------------------------------------- suivi et export
+
+const FOLLOW_STATES = [
+  ['awaiting_shop', 'En attente de la boutique'],
+  ['awaiting_customer', 'En attente du client'],
+];
+
+async function loadFollowUp() {
+  const res = await send('followUp');
+  if (!res.ok) {
+    $('followSummary').textContent = `Suivi indisponible : ${res.error}`;
+    return;
+  }
+  const data = res.data;
+  const toAnswer = Object.values(data.counts.awaiting_shop).reduce((a, b) => a + b, 0);
+  $('followSummary').textContent = data.threads
+    ? `${data.threads} conversation(s) collectée(s) : ${toAnswer} attendent une réponse de la boutique, dont ${data.counts.awaiting_shop.cold} depuis plus de ${data.staleDays} jours ; ${data.counts.closed} sont closes.`
+    : 'Aucune conversation collectée pour l\'instant.';
+  $('exportConversations').disabled = !data.threads;
+
+  const tbody = $('followTable').querySelector('tbody');
+  tbody.replaceChildren();
+  for (const [key, label] of FOLLOW_STATES) {
+    const tr = el('tr');
+    tr.appendChild(el('td', {}, label));
+    for (const level of ['recent', 'late', 'cold', 'unknown']) tr.appendChild(el('td', { className: 'num' }, String(data.counts[key][level])));
+    tbody.appendChild(tr);
+  }
+  $('followTable').hidden = !data.threads;
+
+  const u = data.unread;
+  $('followUnread').textContent = u
+    ? `Conversations non lues croisées à la dernière collecte (${dayOf(u.at)}), jamais ouvertes par l'outil : ${u.count}` +
+      (u.count ? ` — ${u.underOneDay} de moins d'un jour, ${u.oneToSevenDays} de 1 à 7 jours, ${u.overSevenDays} de plus de 7 jours${u.unknownAge ? `, ${u.unknownAge} d'ancienneté inconnue` : ''}.` : '.')
+    : '';
+
+  const box = $('followCases');
+  box.replaceChildren();
+  for (const item of data.cases) {
+    const card = el('div', { className: 'proposal' });
+    const who = item.status === 'awaiting_shop' ? 'En attente de la boutique' : 'En attente du client';
+    const age = item.ageDays === null ? 'date inconnue' : item.ageDays === 0 ? 'aujourd\'hui' : `depuis ${item.ageDays} jour(s)`;
+    card.appendChild(el('strong', {}, `${who} — ${age}`));
+    card.appendChild(el('span', { className: 'hint' }, `  réf. ${item.id} · ${item.messages} message(s), dont ${item.shopReplies} de la boutique`));
+    if (item.lastCustomer) card.appendChild(el('p', {}, `Client : ${item.lastCustomer}`));
+    if (item.lastShop) card.appendChild(el('p', { className: 'hint' }, `Boutique : ${item.lastShop}`));
+    box.appendChild(card);
+  }
+  $('followBox').hidden = data.cases.length === 0;
+  $('followBox').querySelector('summary').textContent =
+    `Dossiers en attente, les plus anciens d'abord (${data.cases.length}${data.truncated ? ' premiers' : ''})`;
+}
+
+function download(filename, content) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  const link = el('a', { href: url, download: filename });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function initFollowUp() {
+  for (const [id, what] of [['exportConversations', 'conversations'], ['exportReplies', 'replies']]) {
+    $(id).addEventListener('click', async () => {
+      $('exportState').className = '';
+      $('exportState').textContent = 'Préparation…';
+      const res = await send('exportCsv', { what });
+      if (!res.ok) {
+        $('exportState').textContent = `Échec : ${res.error}`;
+        $('exportState').className = 'ko';
+        return;
+      }
+      if (!res.data.rows) {
+        $('exportState').textContent = what === 'replies' ? 'Journal vide : aucune demande n\'a encore été traitée avec l\'outil.' : 'Rien à exporter.';
+        return;
+      }
+      download(res.data.filename, res.data.content);
+      $('exportState').textContent = `${res.data.filename} : ${res.data.rows} ligne(s), enregistré dans vos téléchargements.`;
+      $('exportState').className = 'ok';
+    });
+  }
+  loadFollowUp();
+}
+
+initFollowUp();

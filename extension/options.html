@@ -217,6 +217,41 @@
     <h3 id="proposalsTitle" hidden>Propositions issues de l'historique</h3>
     <div id="proposalList"></div>
 
+    <h2>Suivi et export</h2>
+    <p class="hint">
+      Ce que l'historique collecté dit de vos dossiers : qui attend qui, et depuis quand. Une
+      conversation est « en attente de la boutique » quand le client a écrit en dernier (hors simple
+      « merci »), « en attente du client » quand votre dernier message lui demandait quelque chose.
+      Au-delà de 7 jours, c'est un dossier oublié. Les dates sont au jour près, et le suivi vaut à la
+      date de la dernière collecte : relancez-la (panneau, « Historique ») pour le mettre à jour.
+    </p>
+    <p id="followSummary">Non chargé.</p>
+    <table id="followTable" hidden>
+      <thead>
+        <tr><th>État</th><th class="num">Moins d'un jour</th><th class="num">1 à 7 jours</th><th class="num">Plus de 7 jours</th><th class="num">Date inconnue</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <p id="followUnread" class="hint"></p>
+    <details id="followBox" hidden>
+      <summary>Dossiers en attente, les plus anciens d'abord</summary>
+      <p class="hint">
+        Aucun pseudo n'est conservé : un dossier est désigné par une référence et par ses derniers
+        messages. La même référence figure dans les exports.
+      </p>
+      <div id="followCases"></div>
+    </details>
+    <div class="inline">
+      <button id="exportConversations">Exporter les conversations (CSV)</button>
+      <button id="exportReplies" class="secondary">Exporter le journal des réponses (CSV)</button>
+      <span id="exportState"></span>
+    </div>
+    <p class="hint">
+      Les deux fichiers s'ouvrent dans Excel. Ils ne contiennent ni pseudo, ni prénom, ni e-mail, ni
+      téléphone, ni adresse : ils peuvent être transmis pour analyse. Relisez-en quand même quelques
+      lignes avant un premier envoi — le nettoyage est automatique, donc pas infaillible.
+    </p>
+
     <h2>État de la configuration du relais</h2>
     <table id="configTable">
       <thead>
