@@ -87,6 +87,8 @@
     panel.on('health', () => panel.renderHealth(adapter.health()));
     panel.on('calibrate', startCalibration);
     panel.on('history', showHistory);
+    panel.on('report', showReport);
+    panel.on('copyReport', copyReport);
     panel.on('killswitch', async (enabled) => {
       const res = await call('setConfig', { killSwitch: enabled });
       if (!res.ok) {
@@ -307,6 +309,26 @@
     call('outcome', { decisionId, status, threadId, ...extra });
   }
 
+  // ------------------------------------------------- rapport de structure
+
+  async function copyReport(report) {
+    try {
+      await navigator.clipboard.writeText(report);
+      return true;
+    } catch {
+      // Presse-papiers refuse (page sans focus, permission) : le texte reste
+      // selectionnable dans le panneau.
+      return document.execCommand?.('copy') || false;
+    }
+  }
+
+  async function showReport() {
+    const report = adapter.structureReport();
+    panel.renderReport(report, false);
+    const copied = await copyReport(report);
+    if (copied) panel.renderReport(report, true);
+  }
+
   // ----------------------------------------------------------- historique
 
   const HARVEST_OUTCOMES = {
@@ -336,7 +358,18 @@
       const res = await call('historyPreview', { rows: raw.rows, harvestedAt: new Date().toISOString() });
       if (res.ok) preview = res.data;
     }
-    panel.renderHarvest({ phase: 'idle', status: status.data, preview, error }, { onStart: startHarvest });
+    panel.renderHarvest(
+      { phase: 'idle', status: status.data, preview, error },
+      {
+        onStart: startHarvest,
+        onReset: async () => {
+          if (!window.confirm('Effacer toutes les conversations collectées ? Rien n\'est modifié dans Whatnot.')) return;
+          const res = await call('historyReset');
+          if (!res.ok) panel.flash(`Échec : ${res.error}`);
+          showHistory();
+        },
+      },
+    );
   }
 
   async function startHarvest({ months, maxThreads }) {

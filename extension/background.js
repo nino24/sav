@@ -84,6 +84,7 @@ const HANDLERS = {
   historyKnown: (payload) => relay('/v1/history/known', { method: 'POST', body: payload }),
   historySave: (payload) => relay('/v1/history', { method: 'POST', body: payload }),
   historyPreview: (payload) => relay('/v1/history/preview', { method: 'POST', body: payload }),
+  historyReset: () => relay('/v1/history/reset', { method: 'POST', body: {} }),
   historyAnalyze: (payload) => relay('/v1/history/analyze', { method: 'POST', body: payload }),
   historyAnalysis: () => relay('/v1/history/analysis'),
   proposals: () => relay('/v1/replies/proposals'),

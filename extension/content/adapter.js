@@ -159,7 +159,7 @@
    */
   function findMessageList() {
     const explicit = query('messageList');
-    if (explicit) return explicit;
+    if (explicit) return unwrapRows(explicit, 2);
 
     // Zones qui defilent, ou qui defileraient si la conversation etait plus
     // longue : un fil de trois messages ne deborde pas, mais reste le fil.
@@ -185,19 +185,27 @@
       if (above.length) scrollables = above;
     }
 
-    let best = null;
-    let bestScore = 0;
+    // Une zone defilante enveloppe souvent ses messages dans un conteneur
+    // unique : les lignes sont alors un niveau plus bas.
+    const candidates = [];
     for (const el of scrollables) {
-      const rows = [...el.children].filter((c) => visible(c) && text(c).length > 0);
+      const inner = unwrapRows(el, 2);
+      const rows = textRows(inner);
       if (rows.length < 2) continue;
       const withText = rows.filter((r) => text(r).length >= 2).length;
-      const score = withText * Math.log2(1 + area(el));
-      if (score > bestScore) {
-        bestScore = score;
-        best = el;
-      }
+      candidates.push({ el: inner, rows: rows.length, score: withText * Math.log2(1 + area(el)) });
     }
-    return best;
+    if (!candidates.length) return null;
+    let best = candidates.reduce((a, b) => (b.score > a.score ? b : a));
+    // Entre un conteneur et l'un de ses descendants qui porte au moins autant
+    // de lignes, le descendant est le fil ; l'autre n'est que son cadre
+    // (en-tete + fil, par exemple).
+    for (let pass = 0; pass < 4; pass += 1) {
+      const deeper = candidates.find((c) => c !== best && best.el.contains(c.el) && c.rows >= best.rows);
+      if (!deeper) break;
+      best = deeper;
+    }
+    return best.el;
   }
 
   /**
@@ -341,15 +349,22 @@
     return [...(el?.children || [])].filter((c) => visible(c) && text(c).length > 0);
   }
 
-  /** Descend dans les enveloppes a enfant unique jusqu'au niveau des lignes. */
-  function unwrapList(el) {
+  /**
+   * Descend dans les enveloppes a enfant unique jusqu'au niveau des lignes.
+   * @param {number} min nombre de lignes attendu sous l'enveloppe pour descendre
+   */
+  function unwrapRows(el, min) {
     let node = el;
     for (let depth = 0; node && depth < 4; depth += 1) {
       const rows = textRows(node);
-      if (rows.length === 1 && textRows(rows[0]).length >= 3) node = rows[0];
+      if (rows.length === 1 && textRows(rows[0]).length >= min) node = rows[0];
       else break;
     }
     return node;
+  }
+
+  function unwrapList(el) {
+    return unwrapRows(el, 3);
   }
 
   /** Premier ancetre (ou l'element lui-meme) qui defile verticalement. */
@@ -691,6 +706,258 @@
     };
   }
 
+  // ------------------------------------------------- rapport de structure
+  //
+  // Whatnot n'est pas accessible a celui qui regle l'outil : ce rapport lui
+  // decrit la page. Il ne contient AUCUN texte de message ni pseudo : seulement
+  // des noms de balises, de classes et d'attributs, des dimensions, des
+  // comptes, et la « forme » des textes (lettres remplacees par x, chiffres
+  // par 9). Seuls les mots de date (« Hier », « oct. », « PM »…) sont gardes
+  // en clair, parce que c'est d'eux que depend la lecture des dates.
+
+  // Mots de date sans ambiguite : gardes en clair.
+  const CLEAR_WORDS = new Set(
+    ('hier aujourd hui today yesterday now maintenant instant am pm ago il y a at le the min mins h j d sem w mo an ans ' +
+      'jours jour days day semaines semaine weeks week mois months month vu lu seen delivered sent read envoye distribue').split(' '),
+  );
+  // Jours et mois : remplaces par leur categorie. Beaucoup sont aussi des
+  // prenoms ou des pseudos (Sam, Mai, April, June…) : on ne les ecrit jamais.
+  const DATE_CLASSES = [
+    ['‹jour›', 'lundi mardi mercredi jeudi vendredi samedi dimanche monday tuesday wednesday thursday friday saturday sunday'],
+    ['‹jour abr.›', 'lun mar mer jeu ven sam dim mon tue tues wed thu thur thurs fri sat sun'],
+    ['‹mois›', 'janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre january february march april may june july august september october november december'],
+    ['‹mois abr.›', 'janv jan fevr fev avr juil sept sep oct nov dec feb apr jun jul aug'],
+  ].map(([label, words]) => [label, new Set(words.split(' '))]);
+
+  const bareWord = (token) =>
+    token
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z]/g, '');
+
+  /** Vrai si le texte ressemble a une date (mot de date, ou chiffres). */
+  function looksLikeDate(value) {
+    if (/\d/.test(value)) return true;
+    return value.split(/\s+/).some((token) => {
+      const bare = bareWord(token);
+      return CLEAR_WORDS.has(bare) || DATE_CLASSES.some(([, set]) => set.has(bare));
+    });
+  }
+
+  /** Forme d'un texte : structure visible, contenu illisible. */
+  function shape(raw, max = 40) {
+    return String(raw ?? '')
+      .slice(0, max)
+      .split(/(\s+)/)
+      .map((token) => {
+        if (/^\s+$/.test(token)) return token.includes('\n') ? ' ⏎ ' : ' ';
+        const bare = bareWord(token);
+        if (bare && !/\d/.test(token)) {
+          if (CLEAR_WORDS.has(bare)) return token;
+          const found = DATE_CLASSES.find(([, set]) => set.has(bare));
+          if (found) return found[0] + token.replace(/[\p{L}]/gu, '');
+        }
+        return token.replace(/\p{Lu}/gu, 'X').replace(/\p{L}/gu, 'x').replace(/\d/g, '9');
+      })
+      .join('');
+  }
+
+  /** Chemin d'adresse : mots de route gardes, identifiants masques. */
+  function shapePath(pathname) {
+    const ROUTES = /^(dashboard|inbox|messages?|chats?|conversations?|seller|orders?|users?|dms?|direct|live|home|activity|support|help|settings|notifications|[a-z]{1,2})$/i;
+    return String(pathname || '')
+      .split('/')
+      .map((segment) => (ROUTES.test(segment) ? segment : shape(segment, 24)))
+      .join('/')
+      .slice(0, 120);
+  }
+
+  const SAFE_ATTRS = ['role', 'data-testid', 'data-test', 'data-cy', 'type', 'dir', 'aria-live', 'aria-orientation'];
+
+  /** Balise, identifiant, classes et attributs d'un element — sans contenu. */
+  function describe(el) {
+    if (!el || el.nodeType !== 1) return '(absent)';
+    let out = el.tagName.toLowerCase();
+    if (el.id) out += `#${el.id.replace(/\d/g, '9').slice(0, 30)}`;
+    const classes = [...(el.classList || [])].slice(0, 6).map((c) => c.slice(0, 40));
+    if (classes.length) out += `.${classes.join('.')}`;
+    const attrs = [];
+    for (const attr of el.attributes || []) {
+      const name = attr.name;
+      if (name === 'class' || name === 'id' || name === 'style') continue;
+      if (SAFE_ATTRS.includes(name)) attrs.push(`${name}="${attr.value.slice(0, 40)}"`);
+      else if (name === 'href' || name === 'src') attrs.push(`${name}="${shapePath(attr.value.replace(/^https?:\/\/[^/]+/, ''))}"`);
+      else if (/^(aria-label|title|datetime|alt|placeholder)$/.test(name) || name.startsWith('data-')) {
+        attrs.push(`${name}="${shape(attr.value, 40)}"`);
+      } else attrs.push(name);
+    }
+    if (attrs.length) out += `[${attrs.slice(0, 8).join(' ')}]`;
+    return out;
+  }
+
+  /** Arborescence d'un element, freres identiques regroupes. */
+  function outline(el, depth, indent = '    ') {
+    if (depth <= 0) return [];
+    const lines = [];
+    const groups = [];
+    for (const child of el.children) {
+      const key = describe(child);
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) last.items.push(child);
+      else groups.push({ key, items: [child] });
+    }
+    for (const group of groups.slice(0, 8)) {
+      const first = group.items[0];
+      const own = [...first.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(' ');
+      lines.push(
+        `${indent}${group.key}${group.items.length > 1 ? ` ×${group.items.length}` : ''}` +
+          `${visible(first) ? '' : ' (masqué)'}${own ? ` texte="${shape(own, 30)}"` : ''}`,
+      );
+      lines.push(...outline(first, depth - 1, `${indent}  `));
+    }
+    if (groups.length > 8) lines.push(`${indent}… ${groups.length - 8} autre(s) groupe(s)`);
+    return lines;
+  }
+
+  function box(el) {
+    const r = el.getBoundingClientRect();
+    return `x=${Math.round(r.left)} y=${Math.round(r.top)} l=${Math.round(r.width)} h=${Math.round(r.height)}`;
+  }
+
+  function scrollInfo(el) {
+    return `defilement=${el.scrollHeight}/${el.clientHeight} overflow-y=${getComputedStyle(el).overflowY}`;
+  }
+
+  function describeRows(list, lines, { withAuthor }) {
+    const rows = textRows(list);
+    const listRect = list.getBoundingClientRect();
+    lines.push(`  enfants: ${list.children.length}, dont ${rows.length} visible(s) avec texte`);
+    const picked = rows.length <= 10 ? rows.map((r, i) => [i, r]) : [...rows.slice(0, 4).map((r, i) => [i, r]), ...rows.slice(-6).map((r, i) => [rows.length - 6 + i, r])];
+    for (const [index, row] of picked) {
+      const r = contentRect(row);
+      const raw = text(row);
+      const left = listRect.width ? Math.round(((r.left - listRect.left) / listRect.width) * 100) : 0;
+      const width = listRect.width ? Math.round((r.width / listRect.width) * 100) : 0;
+      lines.push(
+        `  [${index}] ${describe(row)} | descendants=${row.querySelectorAll('*').length} | texte=${raw.length} car., ${raw.split('\n').length} ligne(s)` +
+          ` | contenu a ${left} %, large de ${width} %` +
+          (withAuthor ? ` | auteur lu=${authorOf(row, listRect)}` : '') +
+          ` | indice de date="${shape(dateHintOf(row), 40)}"`,
+      );
+      lines.push(`      forme: "${shape(raw, 90)}"`);
+      lines.push(...outline(row, 4, '      '));
+    }
+  }
+
+  /**
+   * Description de la page pour le reglage a distance. Aucun texte de message,
+   * aucun pseudo : voir l'en-tete de cette section.
+   * @returns {string}
+   */
+  function structureReport() {
+    const lines = [];
+    const safe = (label, fn) => {
+      try {
+        fn();
+      } catch (err) {
+        lines.push(`  (${label} : erreur ${err.message})`);
+      }
+    };
+    lines.push('SAV — rapport de structure (ni texte de message, ni pseudo)');
+    lines.push(`page: ${shapePath(location.pathname)}${location.search ? ' ?…' : ''} | fenetre ${window.innerWidth}x${window.innerHeight}`);
+    safe('diagnostic', () => {
+      const report = health();
+      lines.push(`diagnostic: ${Object.entries(report.found).map(([k, ok]) => `${k}=${ok ? 'oui' : 'NON'}`).join(' ')}`);
+      lines.push(`calibre: ${report.calibrated.join(', ') || 'rien'} | auteur: ${report.authorDetection}`);
+      for (const [field, selector] of Object.entries(calibrated)) lines.push(`  selecteur ${field}: ${selector}`);
+      if (outgoingSignature) lines.push(`  signature boutique: ${outgoingSignature.selector} | classes: ${(outgoingSignature.classes || []).join(' ')}`);
+    });
+
+    lines.push('', '== FIL (liste des messages) ==');
+    safe('fil', () => {
+      const list = findMessageList();
+      if (!list) {
+        lines.push('  introuvable');
+        return;
+      }
+      lines.push(`  element: ${describe(list)} | ${box(list)} | ${scrollInfo(list)}`);
+      let node = list.parentElement;
+      for (let i = 0; node && node !== document.body && i < 5; i += 1, node = node.parentElement) {
+        lines.push(`  parent ${i + 1}: ${describe(node)} | enfants=${node.children.length} | ${box(node)} | ${scrollInfo(node)}`);
+      }
+      describeRows(list, lines, { withAuthor: true });
+    });
+
+    lines.push('', '== ZONES DEFILANTES DE LA PAGE ==');
+    safe('zones', () => {
+      const zones = [...document.querySelectorAll('div, section, ul, ol, main, aside, nav')]
+        .filter(visible)
+        .filter((el) => !el.closest('.sav-panel') && el.clientHeight > 120)
+        .filter((el) => el.scrollHeight > el.clientHeight + 20 || /auto|scroll/.test(getComputedStyle(el).overflowY))
+        .slice(0, 12);
+      for (const el of zones) {
+        const inner = unwrapRows(el, 2);
+        lines.push(`  ${describe(el)} | ${box(el)} | ${scrollInfo(el)} | lignes=${textRows(el).length}${inner !== el ? ` (sous enveloppe: ${textRows(inner).length})` : ''}`);
+      }
+      if (!zones.length) lines.push('  aucune');
+    });
+
+    lines.push('', '== LISTE DES CONVERSATIONS ==');
+    safe('liste', () => {
+      const list = findThreadList();
+      if (!list) {
+        lines.push('  introuvable');
+        return;
+      }
+      lines.push(`  element: ${describe(list)} | ${box(list)} | ${scrollInfo(list)}`);
+      const scroller = scrollerOf(list);
+      lines.push(`  zone qui defile: ${scroller ? describe(scroller) : '(la page entiere)'}`);
+      const rows = textRows(list);
+      lines.push(`  lignes visibles avec texte: ${rows.length}`);
+      for (const row of rows.slice(0, 3)) {
+        lines.push(`  - ${describe(row)} | ${box(row)} | forme: "${shape(text(row), 90)}"`);
+        lines.push(...outline(row, 4, '      '));
+      }
+    });
+
+    lines.push('', '== DATES ==');
+    safe('dates', () => {
+      const scope = findMessageList()?.parentElement?.parentElement || document.body;
+      const times = [...scope.querySelectorAll('time')];
+      lines.push(`  balises <time> autour du fil: ${times.length}`);
+      for (const t of times.slice(0, 5)) lines.push(`    datetime="${shape(t.getAttribute('datetime') || '', 40)}" texte="${shape(text(t), 40)}" parent=${describe(t.parentElement)}`);
+      const titled = [...scope.querySelectorAll('[title], [aria-label], [data-timestamp], [data-time], [data-date]')]
+        .filter((el) => /\d/.test(el.getAttribute('title') || el.getAttribute('aria-label') || el.getAttribute('data-timestamp') || el.getAttribute('data-time') || el.getAttribute('data-date') || ''))
+        .slice(0, 6);
+      lines.push(`  attributs contenant des chiffres: ${titled.length}`);
+      for (const el of titled) lines.push(`    ${describe(el)}`);
+      // Textes courts : c'est la que se trouvent heures et separateurs de date.
+      const short = [...scope.querySelectorAll('*')]
+        .filter((el) => visible(el) && el.children.length === 0)
+        .map((el) => ({ el, value: text(el) }))
+        .filter((x) => x.value.length > 0 && x.value.length <= 30 && looksLikeDate(x.value));
+      const seen = new Set();
+      for (const { el, value } of short) {
+        const key = `${describe(el)}|${shape(value, 30)}`;
+        if (seen.has(key) || seen.size >= 12) continue;
+        seen.add(key);
+        lines.push(`    court: "${shape(value, 30)}" dans ${describe(el)} < ${describe(el.parentElement)}`);
+      }
+    });
+
+    lines.push('', '== SAISIE ==');
+    safe('saisie', () => {
+      const composer = findComposer();
+      lines.push(`  champ: ${describe(composer)}${composer ? ` | ${box(composer)}` : ''}`);
+      lines.push(`  bouton d'envoi: ${describe(findSendButton(composer))}`);
+      const headings = [...document.querySelectorAll('h1, h2, h3, [role="heading"]')].filter(visible).slice(0, 5);
+      lines.push(`  titres visibles: ${headings.map((h) => `${describe(h)} "${shape(text(h), 24)}"`).join(' ; ') || 'aucun'}`);
+    });
+
+    return lines.join('\n').slice(0, 24000);
+  }
+
   // ------------------------------------------------------------ calibration
 
   let pickerCleanup = null;
@@ -784,6 +1051,8 @@
     openThread,
     loadOlderMessages,
     readThreadRaw,
+    // reglage a distance
+    structureReport,
     // exposes pour le debogage depuis la console
     _internals: { findComposer, findSendButton, findMessageList, findCustomerName, findThreadList, threadIdFor },
   };

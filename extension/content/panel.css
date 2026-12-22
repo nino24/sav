@@ -362,3 +362,6 @@ body.sav-picking, body.sav-picking * { cursor: crosshair !important; }
 /* Collecte de l'historique */
 .sav-field { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .sav-field > span { flex: none; width: 58px; font-size: 12px; font-weight: 600; }
+
+/* Rapport de structure */
+.sav-report { height: 220px; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }

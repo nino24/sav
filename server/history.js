@@ -12,7 +12,7 @@
  * fichier reste dans data/, hors du depot, et ne sert qu'a l'analyse locale.
  */
 
-import { appendFile, readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { appendFile, readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { datedMessages, lastMessageAt, summarize, scrubMessage, stableListKey } from '../core/history.js';
@@ -156,6 +156,19 @@ export class HistoryStore {
       lastAt.push(last === null ? null : new Date(last).toISOString());
     }
     return { known, lastAt };
+  }
+
+  /**
+   * Efface tout l'historique collecte (une collecte faite sur une page mal lue
+   * ne vaut rien : mieux vaut repartir de zero). Ne touche a rien d'autre.
+   * @returns {Promise<number>} nombre de conversations effacees
+   */
+  async clear() {
+    const count = this.threads.size;
+    this.threads.clear();
+    this.lines = 0;
+    await rm(this.file, { force: true });
+    return count;
   }
 
   all() {

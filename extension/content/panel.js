@@ -377,6 +377,41 @@
             class: 'sav-ko',
             text: 'Éléments manquants : lancez « Calibrer l\'interface ».',
           }),
+      h('p', {
+        class: 'sav-muted',
+        text: 'Pour un réglage à distance : le rapport décrit la page sans aucun texte de message ni pseudo.',
+      }),
+      h('button', { class: 'sav-btn sav-btn-ghost', text: 'Rapport de structure', onclick: () => emit('report') }),
+    );
+    expand();
+  }
+
+  /** Rapport de structure : a copier et transmettre pour un reglage a distance. */
+  function renderReport(report, copied) {
+    clearCountdown();
+    const area = h('textarea', { class: 'sav-textarea sav-report', readonly: 'readonly', spellcheck: 'false' });
+    area.value = report;
+    els.body.replaceChildren(
+      h('div', { class: 'sav-reasons-title', text: 'Rapport de structure' }),
+      h('p', {
+        class: copied ? 'sav-ok' : 'sav-muted',
+        text: copied
+          ? 'Copié dans le presse-papiers : collez-le dans votre message.'
+          : 'Sélectionnez tout le texte ci-dessous et copiez-le.',
+      }),
+      h('p', {
+        class: 'sav-muted',
+        text: 'Il ne contient ni texte de message ni pseudo : lettres remplacées par x, chiffres par 9. Vous pouvez le relire avant de l\'envoyer.',
+      }),
+      area,
+      h('button', {
+        class: 'sav-btn sav-btn-ghost',
+        text: 'Copier',
+        onclick: () => {
+          area.select();
+          emit('copyReport', report);
+        },
+      }),
     );
     expand();
   }
@@ -508,6 +543,13 @@
           h('li', { text: 'Aucun pseudo, prénom, e-mail ou téléphone n\'est enregistré.' }),
         ]),
         view.error ? h('p', { class: 'sav-ko', text: view.error }) : null,
+        status && status.threads
+          ? h('button', {
+              class: 'sav-link',
+              text: 'Effacer l\'historique collecté et repartir de zéro',
+              onclick: handlers.onReset,
+            })
+          : null,
         h('div', { class: 'sav-actions' }, [
           h('button', {
             class: 'sav-btn sav-btn-primary',
@@ -678,6 +720,7 @@
     renderHealth,
     renderCalibration,
     renderHarvest,
+    renderReport,
     startCountdown,
     clearCountdown,
     flash,

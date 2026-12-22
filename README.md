@@ -79,7 +79,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outils en ligne de commande : calibrage des seuils, diagnostic de l'API, analyse de l'historique. |
-| `test/` | 258 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 259 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -294,7 +294,11 @@ toujours. Ouvrez une conversation, cliquez **SAV** en haut à droite, puis
 6. une conversation dans la **liste** des conversations (sert uniquement à la collecte de
    l'historique ; l'étape peut être passée).
 
-**Diagnostic** vous dit à tout moment ce qui est détecté et ce qui manque. Refaites la
+**Diagnostic** vous dit à tout moment ce qui est détecté et ce qui manque. Son bouton
+**Rapport de structure** produit une description de la page à transmettre pour un
+réglage à distance : noms de balises et de classes, dimensions, et « forme » des textes
+(lettres remplacées par `x`, chiffres par `9`, jours et mois par leur catégorie). Il ne
+contient ni texte de message ni pseudo, et s'affiche en entier avant envoi. Refaites la
 calibration si Whatnot change son interface — aucune réinstallation nécessaire.
 
 ---
@@ -477,6 +481,11 @@ conversation, onglet au premier plan.
 - **Effet de bord :** une conversation ouverte passe en « lue » dans Whatnot, comme si
   un salarié l'avait ouverte. Lancez donc la collecte une fois la messagerie du jour
   traitée.
+
+Si l'essai ou la ligne d'état montre une lecture incorrecte (aucune date reconnue,
+presque aucun message de la boutique), la collecte ne vaut rien : **Effacer l'historique
+collecté et repartir de zéro**, en bas de l'écran Historique, la supprime sans rien
+toucher dans Whatnot.
 
 À moins de 50 demandes par jour, six mois représentent jusqu'à quelques milliers de
 conversations. Quelques centaines suffisent pour une typologie fiable ; le reste affine
@@ -702,12 +711,21 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `GET /v1/intents` | taxonomie complète |
 | `GET /v1/history` | état de l'historique collecté et de l'analyse en cours |
 | `POST /v1/history` | enregistre une conversation lue par le collecteur (nettoyée avant écriture) |
+| `POST /v1/history/reset` | efface l'historique collecté |
 | `POST /v1/history/known` | pour des lignes de la liste des conversations : déjà collectées ou non, et date du dernier message |
 | `POST /v1/history/preview` | lit une conversation sans l'enregistrer (essai avant collecte) |
 | `POST /v1/history/analyze` · `GET /v1/history/analysis` | lance l'analyse en tâche de fond (`{months, llm}`) · son état et le dernier résultat |
 | `GET /v1/replies/proposals` · `POST /v1/replies/proposals/dismiss` | propositions de réponses issues de l'historique : lecture, retrait |
 
 ---
+
+## Mettre à jour
+
+Téléchargez de nouveau le ZIP et décompressez-le **par-dessus le dossier existant**, en
+acceptant de remplacer les fichiers : `.env` et le dossier `data/` (réglages, réponses,
+historique) ne sont pas dans le ZIP et restent en place. Puis fermez la fenêtre du
+relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
+`chrome://extensions`, et rechargez l'onglet Whatnot.
 
 ## Dépannage
 
@@ -768,7 +786,7 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 ## Tests
 
 ```bash
-npm test    # 258 tests, ~2 s, aucun appel réseau
+npm test    # 259 tests, ~2 s, aucun appel réseau
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

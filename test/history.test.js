@@ -554,3 +554,20 @@ test('propositions : meme texte au prenom pres = meme empreinte', () => {
   assert.equal(a, b);
   assert.notEqual(a, proposalKey({ basedOn: { example: SHIPPED_REPLY('Marie', '8J00000000017') } }));
 });
+
+test('stockage : effacement complet, puis nouvelle collecte possible', async () => {
+  const dataDir = await tempDir();
+  try {
+    const store = new HistoryStore({ dataDir, now: () => NOW });
+    await store.save({ threadId: 't1', customerName: 'x', listKey: 'ligne A', rows: ROWS });
+    assert.equal(await store.clear(), 1);
+    assert.equal(store.all().length, 0);
+    assert.deepEqual(store.known(['ligne A']), [false]);
+    await assert.rejects(() => readFile(path.join(dataDir, 'history.jsonl'), 'utf8'), /ENOENT/);
+    assert.equal(await store.clear(), 0, 'effacer un historique vide ne casse rien');
+    const again = await store.save({ threadId: 't1', customerName: 'x', listKey: 'ligne A', rows: ROWS });
+    assert.equal(again.saved, true);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

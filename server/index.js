@@ -209,6 +209,14 @@ async function handle(req, res) {
       }
       return send(res, 200, await history.save(body));
     }
+    case 'POST /v1/history/reset': {
+      if (analysisJob.state === 'running') {
+        return send(res, 409, { error: 'analysis_running', message: 'Une analyse est en cours : attendez sa fin' });
+      }
+      const cleared = await history.clear();
+      await store.record({ type: 'history_reset', at: new Date().toISOString(), threads: cleared });
+      return send(res, 200, { ok: true, cleared });
+    }
     case 'POST /v1/history/known': {
       const body = await readJson(req, MAX_HISTORY_BYTES);
       const listKeys = Array.isArray(body.listKeys) ? body.listKeys.map(String) : [];
