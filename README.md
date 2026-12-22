@@ -79,7 +79,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outils en ligne de commande : calibrage des seuils, diagnostic de l'API, analyse de l'historique. |
-| `test/` | 259 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 267 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -279,11 +279,32 @@ suffit de déposer un export frais.
 3. Ouvrez les options de l'extension, collez le jeton, enregistrez, cliquez
    **Tester la connexion**
 
-### 5. Calibration de l'interface (6 clics, une seule fois)
+### 5. Lecture de la page — rien à régler sur Whatnot
 
-L'extension devine l'interface Whatnot par heuristiques, ce qui marche souvent mais pas
-toujours. Ouvrez une conversation, cliquez **SAV** en haut à droite, puis
-**Calibrer l'interface**. L'outil vous demande de désigner au clic :
+Sur la messagerie du tableau de bord vendeur (`/dashboard/inbox`), l'extension reconnaît
+la page à ses repères (`conversation-messages`, `conversation-message`,
+`conversation-preview`, `input-message`…) : **aucune calibration n'est nécessaire**, et
+une calibration faite auparavant est ignorée. Ouvrez une conversation, cliquez **SAV**,
+puis **Diagnostic** : il doit afficher « Messagerie Whatnot reconnue ».
+
+Deux particularités de cette page sont prises en compte :
+
+- **les listes sont virtualisées** : seuls les messages proches de l'écran existent dans
+  la page. Pour lire un fil entier (collecte de l'historique), l'outil le remonte
+  jusqu'en haut, puis le redescend pas à pas en relevant les messages, et le laisse en
+  bas. Chaque message porte un numéro stable qui évite doublons et trous ;
+- **si vous avez remonté le fil** pour relire un échange, l'analyse automatique attend :
+  les derniers messages ne sont plus dans la page, et un ancien message serait pris pour
+  le plus récent. Elle reprend dès que le fil est revenu en bas.
+
+L'auteur d'un message se lit dans la structure de la page (boutique à droite, client à
+gauche avec son avatar), les dates dans les séparateurs centrés (« Hier 09:12 »,
+« 12 nov. 16:20 » ; une heure seule désigne aujourd'hui) et dans l'ancienneté affichée
+par la liste des conversations (« 5 m », « 2 h », « 3 j »).
+
+**Sur une autre interface**, ou si Whatnot refond la sienne, l'extension retombe sur des
+heuristiques et sur la calibration au clic : **Calibrer l'interface** vous demande de
+désigner :
 
 1. la zone contenant la liste des messages ;
 2. **une bulle envoyée par votre boutique** (c'est ce qui permet de distinguer vos
@@ -298,8 +319,8 @@ toujours. Ouvrez une conversation, cliquez **SAV** en haut à droite, puis
 **Rapport de structure** produit une description de la page à transmettre pour un
 réglage à distance : noms de balises et de classes, dimensions, et « forme » des textes
 (lettres remplacées par `x`, chiffres par `9`, jours et mois par leur catégorie). Il ne
-contient ni texte de message ni pseudo, et s'affiche en entier avant envoi. Refaites la
-calibration si Whatnot change son interface — aucune réinstallation nécessaire.
+contient ni texte de message ni pseudo, et s'affiche en entier avant envoi. C'est le
+document à envoyer si la lecture se dérègle.
 
 ---
 
@@ -462,13 +483,16 @@ propres mots.
 Ouvrez une conversation, cliquez **SAV**, puis **Historique** en bas du panneau.
 L'écran d'accueil fait d'abord un essai sur la conversation ouverte — « 4 messages lus
 (2 du client, 2 de la boutique), dates reconnues sur 100 % ». S'il annonce zéro message
-de la boutique ou zéro du client, calibrez l'interface avant de continuer. Choisissez la
-période (3 ou 6 mois) et le volume, puis **Lancer la collecte**.
+de la boutique ou zéro du client, ne lancez pas la collecte : envoyez le rapport de
+structure (Diagnostic). S'il affiche des « formes de date non reconnues », transmettez-les
+aussi : ce sont des gabarits (`‹jour›. 99:99`), sans aucun texte, qui permettent de
+compléter la lecture des dates. Choisissez la période (3 ou 6 mois) et le volume, puis
+**Lancer la collecte**.
 
 Le collecteur fait ce que ferait un salarié qui relirait sa messagerie : il ouvre les
 conversations une à une, de la plus récente à la plus ancienne, remonte chaque fil
-jusqu'en haut, et transmet le texte au relais. Comptez deux à trois secondes par
-conversation, onglet au premier plan.
+jusqu'en haut, et transmet le texte au relais. Comptez environ cinq secondes par
+conversation (davantage pour les fils très longs), onglet au premier plan.
 
 - **Lecture seule.** Rien n'est écrit ni envoyé ; le collecteur n'utilise pas le champ
   de saisie. Pendant la collecte, l'analyse et l'envoi automatiques sont suspendus, et
@@ -732,14 +756,15 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 | Symptôme | Cause probable |
 |---|---|
 | « Relais injoignable » dans le panneau | `npm start` n'est pas lancé, ou le jeton des options ne correspond plus (il est régénéré si `data/config.json` est supprimé) |
-| « Impossible de lire la conversation » | l'heuristique DOM a échoué → **Calibrer l'interface** |
-| Les messages du client sont pris pour les vôtres | l'étape 2 de la calibration n'a pas été faite (bulle sortante) |
+| « Impossible de lire la conversation » | aucune conversation ouverte, ou fil remonté : revenez en bas. Si cela persiste, **Diagnostic** → **Rapport de structure** |
+| Les messages du client sont pris pour les vôtres | Whatnot a changé sa page : envoyez le rapport de structure. Hors Whatnot : refaites l'étape 2 de la calibration (bulle sortante) |
+| Collecte : « dates reconnues sur 0 % » ou « formes de date non reconnues » | Whatnot affiche les dates sous une forme inconnue de l'outil : transmettez les formes affichées |
 | `suivi de commande` ne part jamais seul | regardez le motif dans le panneau. `unverified_order_match` : la commande n'est pas rattachée au client (bouton **Oui, la rattacher**, ou export CSV). `missing_context` : pas encore de numéro de suivi, ou transporteur sans lien connu (à ajouter dans `core/carriers.js`) |
 | `npm run whatnot:check` échoue en 401/403 | clé refusée : valeur, expiration, droits de lecture, ou mode d'authentification (`WHATNOT_API_AUTH_SCHEME`, `WHATNOT_API_AUTH_HEADER`) |
 | `npm run whatnot:check` échoue en 404 | adresse de base ou chemin différent de la valeur par défaut : `WHATNOT_API_BASE_URL`, `WHATNOT_API_PATHS` |
 | Le catalogue est vide ou ancien | `GET /v1/whatnot` : `lastSyncError` donne la cause ; le relais continue sur le dernier état connu |
 | Tout part en brouillon | regardez `blockedBy` dans le panneau ou `topBlockers` dans les stats — le motif exact y est toujours |
-| « Envoi échoué : le champ ne s'est pas vidé » | le sélecteur du bouton d'envoi est faux ; le texte reste dans le champ, envoyez-le à la main |
+| « Envoi échoué : le champ ne s'est pas vidé » | le bouton d'envoi n'a pas réagi ; le texte reste dans le champ, envoyez-le à la main et transmettez le rapport de structure |
 
 ---
 
@@ -753,9 +778,13 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 - **Le moteur de décision est pur.** Aucune I/O, aucun `Date.now()` implicite dans
   `core/` : les mêmes entrées donnent toujours la même sortie, ce qui rend la politique
   testable et l'audit rejouable.
-- **La lecture du DOM restera le point fragile.** C'est inhérent à l'absence d'API. La
-  calibration au clic est là pour que le réglage prenne deux minutes à un salarié au
-  lieu d'un ticket de développement.
+- **La lecture du DOM restera le point fragile.** C'est inhérent à l'absence d'API de
+  messagerie. La lecture de Whatnot s'appuie sur ses repères `data-testid`, plus stables
+  que des classes ; elle a été écrite d'après un rapport de structure de la page réelle
+  et vérifiée sur une maquette qui en reproduit l'arborescence et la virtualisation —
+  pas sur whatnot.com, inaccessible depuis l'environnement de développement. Les formes
+  de date réellement affichées par Whatnot au-delà d'« aujourd'hui » restent à confirmer :
+  l'outil signale celles qu'il ne sait pas lire.
 - **L'intégration API a été validée sur la forme des données, pas sur les chemins.**
   Les réponses (champs, valeurs nulles, quota) ont été relevées sur l'API réelle et
   reproduites dans les tests. L'adresse de base est celle fournie par la boutique ; les
@@ -786,7 +815,7 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 ## Tests
 
 ```bash
-npm test    # 259 tests, ~2 s, aucun appel réseau
+npm test    # 267 tests, ~2 s, aucun appel réseau
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

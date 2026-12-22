@@ -372,10 +372,17 @@
       h('ul', { class: 'sav-health' }, rows),
       h('p', { class: 'sav-muted', text: `Détection de l'auteur : ${report.authorDetection}` }),
       report.ok
-        ? h('p', { class: 'sav-ok', text: 'L\'adaptateur peut lire et répondre.' })
+        ? h('p', {
+            class: 'sav-ok',
+            text: report.profile === 'whatnot'
+              ? 'Messagerie Whatnot reconnue : lecture et réponse possibles, sans calibration.'
+              : 'L\'adaptateur peut lire et répondre.',
+          })
         : h('p', {
             class: 'sav-ko',
-            text: 'Éléments manquants : lancez « Calibrer l\'interface ».',
+            text: report.profile === 'whatnot'
+              ? 'Ouvrez une conversation, puis relancez le diagnostic. Si un élément manque encore, envoyez le rapport de structure.'
+              : 'Éléments manquants : lancez « Calibrer l\'interface ».',
           }),
       h('p', {
         class: 'sav-muted',
@@ -468,6 +475,15 @@
    * @param {string} [view.error]
    * @param {{onStart?: Function, onStop?: Function, onBack?: Function}} handlers
    */
+  /** Formes des dates non reconnues : a transmettre pour completer la lecture. */
+  function unparsedNote(shapes) {
+    if (!shapes || !shapes.length) return null;
+    return h('p', {
+      class: 'sav-muted',
+      text: `Formes de date non reconnues (à transmettre pour réglage) : ${shapes.map((s) => `« ${s} »`).join(', ')}`,
+    });
+  }
+
   function renderHarvest(view, handlers = {}) {
     clearCountdown();
     const nodes = [h('div', { class: 'sav-reasons-title', text: 'Historique des conversations' })];
@@ -484,6 +500,7 @@
       nodes.push(
         h('p', { class: view.error ? 'sav-ko' : 'sav-ok', text: view.error || view.outcome }),
         counterList(view.stats),
+        unparsedNote(view.stats?.dateShapes),
         view.status
           ? h('p', {
               class: 'sav-muted',
@@ -503,9 +520,9 @@
         h('option', { value: '3', text: '3 derniers mois' }),
       ]);
       els.harvestMax = h('select', { class: 'sav-select' }, [
-        h('option', { value: '300', text: '300 conversations au plus (≈ 15 min)' }),
-        h('option', { value: '600', text: '600 conversations au plus (≈ 30 min)', selected: 'selected' }),
-        h('option', { value: '1500', text: '1 500 conversations au plus (≈ 1 h 15)' }),
+        h('option', { value: '300', text: '300 conversations au plus (≈ 30 min)' }),
+        h('option', { value: '600', text: '600 conversations au plus (≈ 1 h)', selected: 'selected' }),
+        h('option', { value: '1500', text: '1 500 conversations au plus (≈ 2 h 30)' }),
         h('option', { value: '5000', text: 'Toute la période' }),
       ]);
       const status = view.status;
@@ -526,7 +543,7 @@
               class: preview.messages && preview.fromShop && preview.fromCustomer ? 'sav-ok' : 'sav-ko',
               text: preview.messages
                 ? `Essai sur la conversation ouverte : ${preview.messages} messages lus (${preview.fromCustomer} du client, ${preview.fromShop} de la boutique), dates reconnues sur ${Math.round(preview.datedShare * 100)} %.`
-                : 'Essai sur la conversation ouverte : aucun message lu. Calibrez l\'interface avant de lancer la collecte.',
+                : 'Essai sur la conversation ouverte : aucun message lu. Ne lancez pas la collecte : envoyez le rapport de structure (Diagnostic).',
             })
           : h('p', { class: 'sav-muted', text: 'Ouvrez une conversation pour vérifier la lecture avant de lancer.' }),
         preview && preview.messages && preview.datedShare === 0
@@ -535,6 +552,7 @@
               text: 'Sans date reconnue, la collecte ne peut pas s\'arrêter d\'elle-même à la fin de la période : elle s\'arrêtera au nombre de conversations choisi.',
             })
           : null,
+        unparsedNote(preview?.unparsedDates),
         h('label', { class: 'sav-field' }, [h('span', { text: 'Période' }), els.harvestMonths]),
         h('label', { class: 'sav-field' }, [h('span', { text: 'Volume' }), els.harvestMax]),
         h('ul', { class: 'sav-health' }, [

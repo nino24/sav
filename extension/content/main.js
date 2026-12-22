@@ -149,7 +149,7 @@
     if (!current) {
       if (manual) {
         panel.renderMessage(
-          'Impossible de lire la conversation. Lancez « Calibrer l\'interface ».',
+          'Impossible de lire la conversation. Ouvrez-en une et revenez en bas du fil ; si cela persiste, voyez « Diagnostic ».',
           'ko',
         );
         panel.expand();
@@ -355,7 +355,11 @@
     let preview = null;
     const raw = adapter.readThreadRaw();
     if (raw) {
-      const res = await call('historyPreview', { rows: raw.rows, harvestedAt: new Date().toISOString() });
+      const res = await call('historyPreview', {
+        rows: raw.rows,
+        listAge: raw.listAge || '',
+        harvestedAt: new Date().toISOString(),
+      });
       if (res.ok) preview = res.data;
     }
     panel.renderHarvest(

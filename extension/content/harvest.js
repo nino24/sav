@@ -73,6 +73,8 @@
     const cutoff = Date.now() - months * 30.44 * DAY;
     const processed = new Set();
     const usedIds = new Set();
+    // Formes des dates que le relais n'a pas su lire (diagnostic).
+    const dateShapes = new Set();
     let oldStreak = 0;
     let idleScrolls = 0;
     let errors = 0;
@@ -165,13 +167,12 @@
           }
           deadClicks = 0;
 
-          const older = await adapter.loadOlderMessages();
-          const raw = adapter.readThreadRaw();
+          const { raw, complete } = await adapter.readFullThread();
           if (!raw || raw.rows.length === 0) {
             stats.empty += 1;
             continue;
           }
-          if (!older.complete) stats.truncated += 1;
+          if (!complete) stats.truncated += 1;
 
           // Identifiant du fil : celui de la page s'il distingue bien les
           // conversations ; sinon la ligne de la liste. (Une adresse qui ne
@@ -185,6 +186,7 @@
             threadId,
             customerName: raw.customerName,
             listKey: item.key,
+            listAge: item.age || raw.listAge || '',
             rows: raw.rows,
             harvestedAt: new Date().toISOString(),
           });
@@ -203,6 +205,10 @@
           stats.messages += res.data.messages || 0;
           if (res.data.saved) stats.saved += 1;
           if (!res.data.lastAt) stats.undated += 1;
+          for (const shape of res.data.unparsedDates || []) {
+            if (dateShapes.size < 12) dateShapes.add(shape);
+          }
+          stats.dateShapes = [...dateShapes];
 
           // Sortie de fenetre : la liste est triee par activite recente, mais
           // pas toujours strictement — on attend plusieurs conversations

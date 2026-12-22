@@ -136,6 +136,60 @@ export function parseDateHint(hint, nowMs) {
   return null;
 }
 
+const TIME_ONLY = /^\d{1,2}\s?[:h]\s?\d{2}(\s?(am|pm))?$/i;
+
+/**
+ * Age affiche dans la liste des conversations (« 5 m », « 2 h », « 3 j »,
+ * « 2 sem », « 4 mois ») : c'est l'anciennete du dernier message.
+ * @returns {number|null} age en millisecondes, ou null si le texte n'en est pas un
+ */
+export function parseAge(raw) {
+  const text = fold(String(raw ?? '')).replace(/^(il y a|depuis) /, '').replace(/ ago$/, '').trim();
+  if (!text || text.length > 24) return null;
+  if (/^(a l ?instant|maintenant|now|just now)$/.test(text)) return 0;
+  if (/^(hier|yesterday)$/.test(text)) return DAY;
+  const m = text.match(/^(\d{1,3}) ?([a-z]+)$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2];
+  if (/^(s|sec|secs|secondes?|seconds?)$/.test(unit)) return n * 1000;
+  if (/^(m|min|mins|mn|minutes?)$/.test(unit)) return n * 60000;
+  if (/^(h|hr|hrs|heures?|hours?)$/.test(unit)) return n * 3600000;
+  if (/^(j|d|jours?|days?)$/.test(unit)) return n * DAY;
+  if (/^(sem|sems|semaines?|w|wk|wks|weeks?)$/.test(unit)) return n * 7 * DAY;
+  if (/^(mo|mos|mois|months?)$/.test(unit)) return n * 30.44 * DAY;
+  if (/^(a|an|ans|annees?|y|yr|yrs|years?)$/.test(unit)) return n * 365.25 * DAY;
+  return null;
+}
+
+const SHAPE_CLEAR = new Set(
+  ('hier aujourd hui aujourdhui today yesterday now maintenant instant am pm ago il y a at le the min mins h j d sem w mo an ans ' +
+    'jours jour days day semaines semaine weeks week mois months month').split(' '),
+);
+
+/**
+ * Forme d'un texte de date non reconnu, pour le diagnostic : chiffres -> 9,
+ * jours et mois -> leur categorie, tout autre mot -> x. Rien de lisible n'en
+ * sort, meme si le texte n'etait pas une date.
+ */
+export function dateShape(raw) {
+  return String(raw ?? '')
+    .slice(0, 40)
+    .split(/(\s+)/)
+    .map((token) => {
+      if (/^\s+$/.test(token)) return ' ';
+      const bare = unaccent(token).replace(/[^a-z]/g, '');
+      if (bare && !/\d/.test(token)) {
+        if (SHAPE_CLEAR.has(bare)) return token;
+        const rest = token.replace(/\p{L}/gu, '');
+        if (bare in WEEKDAYS) return `‹jour›${rest}`;
+        if (bare in MONTHS) return `‹mois›${rest}`;
+      }
+      return token.replace(/\p{L}/gu, (c) => (c !== c.toLowerCase() ? 'X' : 'x')).replace(/\d/g, '9');
+    })
+    .join('');
+}
+
 /**
  * Transforme les lignes brutes lues dans la page en messages dates.
  *
@@ -143,32 +197,70 @@ export function parseDateHint(hint, nowMs) {
  * disparait et date les messages qui la suivent. Une ligne portant son propre
  * indice (attribut datetime) est datee par lui.
  *
- * @param {{author: string, text: string, dateHint?: string}[]} rows
+ * Une ligne `kind: 'date'` est un separateur reconnu comme tel dans la page
+ * (Whatnot). S'il ne porte qu'une heure (« 14:32 »), il designe aujourd'hui —
+ * c'est ainsi que les messageries abregent — sauf si la liste des
+ * conversations dit que le dernier message a plus d'un jour : il prolonge
+ * alors le jour du separateur precedent.
+ *
+ * @param {{author: string, text: string, dateHint?: string, kind?: string}[]} rows
  * @param {number} harvestedAtMs
+ * @param {{listAgeMs?: number|null, unparsed?: string[]}} [options]
+ *   `listAgeMs` : anciennete du dernier message d'apres la liste ;
+ *   `unparsed` : recoit la forme des dates non reconnues
  * @returns {{author: string, text: string, at: string|null}[]}
  */
-export function datedMessages(rows = [], harvestedAtMs = Date.now()) {
+export function datedMessages(rows = [], harvestedAtMs = Date.now(), { listAgeMs = null, unparsed = [] } = {}) {
   const out = [];
   let current = null;
-  for (const row of rows) {
+  const now = new Date(harvestedAtMs);
+  const today = noon(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const knownAge = Number.isFinite(listAgeMs) && listAgeMs !== null;
+  const lastAtFromList = knownAge ? harvestedAtMs - listAgeMs : null;
+
+  // Dernier separateur portant un vrai jour : une heure seule placee avant
+  // lui ne peut pas etre d'aujourd'hui.
+  let lastFullDate = -1;
+  rows.forEach((row, index) => {
+    if (row.kind === 'date' && parseDateHint(row.text, harvestedAtMs) !== null) lastFullDate = index;
+  });
+
+  rows.forEach((row, index) => {
     const text = String(row.text ?? '').trim();
+
+    if (row.kind === 'date') {
+      const flat = text.replace(/\s+/g, ' ');
+      const parsed = parseDateHint(flat, harvestedAtMs);
+      if (parsed !== null) current = parsed;
+      else if (TIME_ONLY.test(flat)) {
+        if (index > lastFullDate && (!knownAge || listAgeMs < DAY)) current = today;
+        else if (current === null && lastAtFromList !== null) current = lastAtFromList;
+      } else if (flat) unparsed.push(dateShape(flat));
+      return;
+    }
+
     const own = parseDateHint(row.dateHint, harvestedAtMs);
     if (own !== null) current = own;
 
     const asDate = text.length <= 40 ? parseDateHint(text, harvestedAtMs) : null;
     if (asDate !== null && !/\n/.test(text)) {
       current = asDate;
-      continue; // separateur de date, pas un message
+      return; // separateur de date, pas un message
     }
 
     const cleaned = cleanMessageText(text);
-    if (!cleaned) continue;
+    if (!cleaned) return;
     out.push({
       author: row.author === 'shop' ? 'shop' : 'customer',
       text: cleaned,
       at: current === null ? null : new Date(own ?? current).toISOString(),
     });
-  }
+  });
+
+  // La liste des conversations donne l'anciennete du dernier message : elle
+  // date le fil quand aucun separateur n'a pu le faire.
+  const last = out[out.length - 1];
+  if (last && last.at === null && lastAtFromList !== null) last.at = new Date(lastAtFromList).toISOString();
   return out;
 }
 

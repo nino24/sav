@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
+  parseAge,
+  dateShape,
   parseDateHint,
   datedMessages,
   cleanMessageText,
@@ -567,6 +569,124 @@ test('stockage : effacement complet, puis nouvelle collecte possible', async () 
     assert.equal(await store.clear(), 0, 'effacer un historique vide ne casse rien');
     const again = await store.save({ threadId: 't1', customerName: 'x', listKey: 'ligne A', rows: ROWS });
     assert.equal(again.saved, true);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------- separateurs et anciennete
+
+test('anciennete lue dans la liste des conversations', () => {
+  const MIN = 60000;
+  assert.equal(parseAge('5 m'), 5 * MIN);
+  assert.equal(parseAge('12 min'), 12 * MIN);
+  assert.equal(parseAge('2 h'), 120 * MIN);
+  assert.equal(parseAge('3 j'), 3 * 86400000);
+  assert.equal(parseAge('3d'), 3 * 86400000);
+  assert.equal(parseAge('2 sem.'), 14 * 86400000);
+  assert.equal(parseAge('1w'), 7 * 86400000);
+  assert.ok(parseAge('4 mois') > 120 * 86400000);
+  assert.equal(parseAge("à l'instant"), 0);
+  assert.equal(parseAge('Hier'), 86400000);
+  for (const notAnAge of ['', '2', 'Bonjour', '12 déc.', '3 colis', null]) assert.equal(parseAge(notAnAge), null, String(notAnAge));
+});
+
+test('separateur explicite : jour complet, « Hier », jour de semaine', () => {
+  const rows = [
+    { kind: 'date', text: '12 nov. 16:20' },
+    { author: 'customer', text: 'Bonjour' },
+    { kind: 'date', text: 'Hier 09:12' },
+    { author: 'shop', text: 'Réponse' },
+  ];
+  const out = datedMessages(rows, NOW);
+  assert.equal(out.length, 2, 'les separateurs ne sont pas des messages');
+  assert.equal(new Date(out[0].at).getUTCMonth(), 10);
+  assert.equal(new Date(out[0].at).getUTCDate(), 12);
+  assert.equal(Date.parse(out[1].at), Date.parse(datedMessages([{ kind: 'date', text: 'Hier' }, { author: 'shop', text: 'x' }], NOW)[0].at));
+});
+
+test('separateur reduit a une heure : aujourd\'hui quand le fil est recent', () => {
+  const today = new Date(NOW).toISOString().slice(0, 10);
+  const rows = [
+    { kind: 'date', text: '12 nov. 16:20' },
+    { author: 'customer', text: 'Ancien message' },
+    { kind: 'date', text: '14:32' },
+    { author: 'customer', text: 'Message du jour' },
+  ];
+  const recent = datedMessages(rows, NOW, { listAgeMs: 5 * 60000 });
+  assert.equal(recent[1].at.slice(0, 10), today);
+  assert.notEqual(recent[0].at.slice(0, 10), today);
+  // Sans la liste, meme lecture : c'est ainsi que la messagerie abrege.
+  assert.equal(datedMessages(rows, NOW)[1].at.slice(0, 10), today);
+});
+
+test('separateur reduit a une heure : jamais aujourd\'hui si la liste dit que le fil est ancien', () => {
+  const rows = [
+    { kind: 'date', text: '12 nov. 16:20' },
+    { author: 'customer', text: 'Premier' },
+    { kind: 'date', text: '18:05' },
+    { author: 'shop', text: 'Second, le meme jour' },
+  ];
+  const out = datedMessages(rows, NOW, { listAgeMs: 40 * 86400000 });
+  assert.equal(out[1].at, out[0].at);
+});
+
+test('une heure seule placee avant un vrai jour n\'est pas d\'aujourd\'hui', () => {
+  const rows = [
+    { kind: 'date', text: '3 nov. 10:00' },
+    { author: 'customer', text: 'a' },
+    { kind: 'date', text: '15:00' },
+    { author: 'shop', text: 'b' },
+    { kind: 'date', text: '12 nov. 16:20' },
+    { author: 'customer', text: 'c' },
+  ];
+  const out = datedMessages(rows, NOW, { listAgeMs: 60000 });
+  assert.equal(out[1].at, out[0].at);
+});
+
+test('fil sans aucun separateur lisible : la liste date le dernier message', () => {
+  const unparsed = [];
+  const rows = [
+    { kind: 'date', text: 'Commande expédiée' },
+    { author: 'customer', text: 'Bonjour' },
+    { author: 'shop', text: 'Réponse' },
+  ];
+  const out = datedMessages(rows, NOW, { listAgeMs: 3 * 86400000, unparsed });
+  assert.equal(out[0].at, null);
+  assert.equal(Date.parse(out[1].at), NOW - 3 * 86400000);
+  assert.deepEqual(unparsed, ['Xxxxxxxx xxxxxxxx'], 'la forme est relevee, pas le texte');
+});
+
+test('forme d\'une date : rien de lisible, mais de quoi regler la lecture', () => {
+  assert.equal(dateShape('lun. 14:32'), '‹jour›. 99:99');
+  assert.equal(dateShape('12 déc. 2026 à 14:32'), '99 ‹mois›. 9999 à 99:99');
+  assert.equal(dateShape('Hier 09:12'), 'Hier 99:99');
+  assert.equal(dateShape('Marie Dupont'), 'Xxxxx Xxxxxx');
+  // Un prenom qui est aussi un mois ne sort jamais en clair.
+  assert.equal(dateShape('April'), '‹mois›');
+});
+
+test('stockage : anciennete de la liste et formes non reconnues', async () => {
+  const dataDir = await tempDir();
+  try {
+    const store = new HistoryStore({ dataDir, now: () => NOW });
+    const rows = [
+      { kind: 'date', text: '14:05' },
+      { kind: 'message', author: 'customer', text: 'Bonjour, où est mon colis ?' },
+      { kind: 'date', text: 'Livraison prévue demain' },
+      { kind: 'message', author: 'shop', text: 'Bonjour, il arrive demain.' },
+    ];
+    const preview = store.preview({ rows, listAge: '5 m' });
+    assert.equal(preview.messages, 2);
+    assert.equal(preview.datedShare, 1);
+    assert.deepEqual(preview.unparsedDates, ['Xxxxxxxxx xxxxxx xxxxxx']);
+    const saved = await store.save({ threadId: 'name:x', customerName: 'x', listKey: 'x | Bonjour', listAge: '5 m', rows });
+    assert.equal(saved.lastAt.slice(0, 10), new Date(NOW).toISOString().slice(0, 10));
+    // Une anciennete illisible est signalee par sa forme.
+    assert.deepEqual(store.preview({ rows: rows.slice(0, 2), listAge: 'Épinglé' }).unparsedDates, ['liste : Xxxxxxx']);
+    // Au-dela de quelques semaines, la liste peut afficher une date.
+    const old = store.preview({ rows: [{ kind: 'message', author: 'customer', text: 'Bonjour' }], listAge: '3 mars' });
+    assert.equal(new Date(old.lastAt).getUTCMonth(), 2);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

@@ -55,7 +55,9 @@
   }
 
   function stableClasses(el) {
-    return [...(el.classList || [])].filter((t) => !looksGenerated(t));
+    // Les classes a variante (« hover:bg-… », « w-(--size) ») cassent un
+    // selecteur si elles ne sont pas echappees : on s'en passe.
+    return [...(el.classList || [])].filter((t) => /^[\w-]+$/.test(t) && !looksGenerated(t));
   }
 
   /**
@@ -94,6 +96,9 @@
   }
 
   function query(field) {
+    // Sur la messagerie Whatnot, la structure de la page fait foi : un
+    // selecteur calibre a la main y est moins sur que les reperes de la page.
+    if (wnActive()) return null;
     const selector = calibrated[field];
     if (!selector) return null;
     try {
@@ -108,6 +113,10 @@
 
   /** Champ de saisie : le plus grand champ editable visible dans le bas de page. */
   function findComposer() {
+    if (wnActive()) {
+      const input = [...document.querySelectorAll(WN.input)].find(visible);
+      if (input) return input;
+    }
     const explicit = query('composer');
     if (explicit) return explicit;
     const candidates = [
@@ -125,6 +134,17 @@
 
   /** Bouton d'envoi : libelle explicite, sinon bouton le plus proche du composer. */
   function findSendButton(composer) {
+    if (wnActive() && composer) {
+      // Whatnot : le bouton est accole au champ, juste apres lui. Il est
+      // grise tant que le champ est vide — c'est quand meme lui.
+      let scope = composer.parentElement;
+      for (let depth = 0; scope && depth < 3; depth += 1, scope = scope.parentElement) {
+        const after = [...scope.querySelectorAll('button, [role="button"], input[type="submit"]')]
+          .filter(visible)
+          .filter((b) => composer.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        if (after.length) return after[0];
+      }
+    }
     const explicit = query('sendButton');
     if (explicit) return explicit;
 
@@ -158,6 +178,7 @@
    * d'enfants porteurs de texte de longueur comparable.
    */
   function findMessageList() {
+    if (wnActive()) return wnThread()?.list || null;
     const explicit = query('messageList');
     if (explicit) return unwrapRows(explicit, 2);
 
@@ -271,6 +292,10 @@
 
   /** Nom du client : selecteur calibre, sinon en-tete de conversation. */
   function findCustomerName() {
+    if (wnActive()) {
+      const title = [...document.querySelectorAll(WN.title)].find(visible);
+      if (title) return text(title).split('\n')[0].trim().slice(0, 60);
+    }
     const explicit = query('customerName');
     if (explicit) return text(explicit).split('\n')[0].slice(0, 60);
 
@@ -299,6 +324,7 @@
    * @returns {{threadId: string, customerName: string, messages: {author: string, text: string}[]}|null}
    */
   function readThread(maxMessages = 12) {
+    if (wnActive()) return wnReadThread(maxMessages);
     const list = findMessageList();
     if (!list) return null;
     const listRect = list.getBoundingClientRect();
@@ -408,6 +434,7 @@
    * cliquables le plus fourni situe hors de la zone des messages.
    */
   function findThreadList() {
+    if (wnActive()) return document.querySelector(WN.inbox)?.querySelector(WN.items) || null;
     const explicit = query('threadList');
     if (explicit) return unwrapList(explicit);
 
@@ -442,6 +469,7 @@
    * @returns {{el: Element, key: string}[]} `key` : texte de la ligne, sert d'empreinte
    */
   function listThreads() {
+    if (wnActive()) return wnListThreads();
     const list = findThreadList();
     if (!list) return [];
     return textRows(list).map((el) => ({
@@ -473,6 +501,7 @@
 
   /** Empreinte du fil affiche : change quand une autre conversation s'ouvre. */
   function threadFingerprint() {
+    if (wnActive()) return `${findCustomerName()}#${wnBodyPrint()}`;
     const list = findMessageList();
     const rows = list ? textRows(list) : [];
     const head = rows.slice(0, 2).map((r) => text(r).slice(0, 80)).join('|');
@@ -487,6 +516,7 @@
    */
   async function openThread(row) {
     if (!row?.isConnected) return false;
+    if (wnActive()) return wnOpenThread(row);
     const before = threadFingerprint();
     row.scrollIntoView({ block: 'center' });
     await sleep(120);
@@ -588,6 +618,11 @@
    * @returns {{threadId: string, customerName: string, rows: {author: string, text: string, dateHint: string}[]}|null}
    */
   function readThreadRaw(maxRows = 800) {
+    if (wnActive()) {
+      const map = new Map();
+      wnSnapshot(map);
+      return wnRaw(map, maxRows);
+    }
     const list = findMessageList();
     if (!list) return null;
     const listRect = list.getBoundingClientRect();
@@ -601,6 +636,314 @@
     if (!rows.length) return null;
     const customerName = findCustomerName();
     return { threadId: threadIdFor(customerName), customerName, rows };
+  }
+
+  // -------------------------------------------------------- profil Whatnot
+  //
+  // La messagerie Whatnot etiquette ses elements (data-testid) : on s'y fie
+  // plutot qu'aux heuristiques. Ses deux listes sont « virtualisees » : seuls
+  // les elements proches de l'ecran existent dans la page. Lire un fil entier
+  // demande donc de le faire defiler en relevant les messages au passage ;
+  // chaque element porte un numero stable (data-item-index) qui permet de les
+  // remettre dans l'ordre sans doublon.
+
+  const WN = {
+    thread: '[data-testid="conversation-messages"]',
+    scroller: '[data-testid="virtuoso-scroller"]',
+    items: '[data-testid="virtuoso-item-list"]',
+    message: '[data-testid="conversation-message"]',
+    messageAvatar: '[data-testid="conversation-message-avatar"]',
+    title: '[data-testid="conversation-title"]',
+    inbox: '[data-testid="inbox-conversation-list"]',
+    preview: '[data-testid="conversation-preview"]',
+    previewText: '[data-testid="conversation-preview-text"]',
+    previewAvatar: '[data-testid="conversation-preview-avatar"]',
+    input: '[data-testid="input-message"]',
+  };
+
+  const sameName = (a, b) => Boolean(a) && Boolean(b) && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+  function wnActive() {
+    return Boolean(document.querySelector(`${WN.thread}, ${WN.inbox}`));
+  }
+
+  function wnThread() {
+    const root = [...document.querySelectorAll(WN.thread)].find(visible);
+    if (!root) return null;
+    return { root, scroller: root.querySelector(WN.scroller), list: root.querySelector(WN.items) };
+  }
+
+  /** Classe d'alignement portee par un ancetre, entre l'element et sa ligne. */
+  function wnSide(el, item) {
+    for (let node = el; node && node !== item; node = node.parentElement) {
+      if (node.classList?.contains('justify-end')) return 'shop';
+      if (node.classList?.contains('justify-start')) return 'customer';
+    }
+    return '';
+  }
+
+  function wnAuthor(el, item, frame) {
+    const side = wnSide(el, item);
+    if (side) return side;
+    // Repli si les classes changent : la boutique est a droite, sans avatar.
+    const r = el.getBoundingClientRect();
+    if (frame && r.width > 0 && frame.width > 0) {
+      return r.left + r.width / 2 > frame.left + frame.width / 2 ? 'shop' : 'customer';
+    }
+    return item.querySelector(WN.messageAvatar) ? 'customer' : 'shop';
+  }
+
+  /**
+   * Lignes portees par un element du fil, dans l'ordre de la page : messages,
+   * separateurs de date (texte court centre), pieces jointes sans texte.
+   * Le nom affiche au-dessus d'une bulle n'est pas repris.
+   */
+  function wnRowsOfItem(item, frame, title = '') {
+    const found = [];
+    for (const el of item.querySelectorAll(WN.message)) {
+      const value = text(el);
+      if (value) found.push({ el, row: { kind: 'message', author: wnAuthor(el, item, frame), text: value.slice(0, 4000), dateHint: '' } });
+    }
+    for (const el of item.querySelectorAll('time[datetime]')) {
+      found.push({ el, row: { kind: 'date', text: el.getAttribute('datetime') } });
+    }
+    for (const el of item.querySelectorAll('section, div')) {
+      if (el.closest(WN.message) || el.closest(WN.messageAvatar)) continue;
+      const classes = el.classList;
+      if (classes.contains('justify-center')) {
+        if (wnSide(el, item) || el.querySelector(`${WN.message}, img, video, picture, time[datetime]`)) continue;
+        const value = text(el).replace(/\s+/g, ' ');
+        if (!value || value.length > 60) continue;
+        if (found.some((f) => f.row.kind === 'date' && (f.el.contains(el) || el.contains(f.el)))) continue;
+        found.push({ el, row: { kind: 'date', text: value } });
+      } else if ((classes.contains('justify-start') || classes.contains('justify-end')) && !wnSide(el.parentElement, item)) {
+        if (el.querySelector(WN.message)) continue;
+        const media = [...el.querySelectorAll('img, video, picture')].some((m) => !m.closest(WN.messageAvatar));
+        // Ni l'initiale de l'avatar ni le nom affiche au-dessus de la bulle.
+        const avatar = text(el.querySelector(WN.messageAvatar));
+        const value = text(el)
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line && line !== avatar && !sameName(line, title))
+          .join('\n')
+          .slice(0, 500);
+        if (!media && !value) continue;
+        found.push({
+          el,
+          row: {
+            kind: 'message',
+            author: classes.contains('justify-end') ? 'shop' : 'customer',
+            text: `${media ? '[photo] ' : ''}${value}`.trim(),
+            dateHint: '',
+          },
+        });
+      }
+    }
+    found.sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    return found.map((f) => f.row);
+  }
+
+  /** Releve les elements du fil presents dans la page, par numero stable. */
+  function wnSnapshot(map, thread = wnThread()) {
+    if (!thread?.list) return;
+    const frame = (thread.scroller || thread.list).getBoundingClientRect();
+    const title = findCustomerName();
+    [...thread.list.children].forEach((item, position) => {
+      const stable = Number(item.dataset.itemIndex ?? item.dataset.index);
+      const index = Number.isFinite(stable) && (item.dataset.itemIndex ?? item.dataset.index) !== undefined ? stable : position;
+      const rows = wnRowsOfItem(item, frame, title);
+      if (rows.length || !map.has(index)) map.set(index, rows);
+    });
+  }
+
+  function wnFlatten(map) {
+    return [...map.keys()].sort((a, b) => a - b).flatMap((index) => map.get(index));
+  }
+
+  /** Empreinte du contenu affiche (sans le titre). */
+  function wnBodyPrint() {
+    const map = new Map();
+    wnSnapshot(map);
+    const keys = [...map.keys()].sort((a, b) => a - b);
+    const rows = wnFlatten(map).filter((r) => r.kind === 'message');
+    if (!rows.length) return '';
+    return `${keys[0]}-${keys[keys.length - 1]}|${rows.length}|${rows[0].text.slice(0, 60)}|${rows[rows.length - 1].text.slice(0, 60)}`;
+  }
+
+  function wnAtBottom(thread) {
+    const s = thread?.scroller;
+    return !s || s.scrollHeight - s.scrollTop - s.clientHeight < 160;
+  }
+
+  /**
+   * Derniers messages de la conversation ouverte. Rend null si le fil a ete
+   * remonte : les derniers messages ne sont alors plus dans la page, et l'on
+   * prendrait un ancien message pour le plus recent.
+   */
+  function wnReadThread(maxMessages) {
+    const thread = wnThread();
+    if (!thread?.list || !wnAtBottom(thread)) return null;
+    const map = new Map();
+    wnSnapshot(map, thread);
+    const messages = wnFlatten(map)
+      .filter((r) => r.kind === 'message')
+      .slice(-maxMessages)
+      .map((r) => ({ author: r.author, text: normalizeMessage(r.text) }))
+      .filter((m) => m.text.length > 0);
+    if (!messages.length) return null;
+    const customerName = findCustomerName();
+    return { threadId: threadIdFor(customerName), customerName, messages };
+  }
+
+  /** Nom, anciennete et apercu d'une ligne de la liste des conversations. */
+  function wnRowInfo(button) {
+    const previewEl = button.querySelector(WN.previewText);
+    const preview = previewEl ? text(previewEl).replace(/\s+/g, ' ') : '';
+    const head = previewEl?.previousElementSibling || null;
+    let lines = (head ? text(head) : text(button)).split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!head) {
+      // Sans en-tete reperable : on retire l'initiale de l'avatar et l'apercu.
+      const avatar = text(button.querySelector(WN.previewAvatar));
+      if (avatar && lines[0] === avatar) lines = lines.slice(1);
+      lines = lines.filter((l) => l !== preview);
+    }
+    lines = lines.filter((l) => !/^[•·\-–|]+$/.test(l));
+    const name = lines[0] || '';
+    const rest = lines.slice(1).filter((l) => !/^\d+$/.test(l) && l.length <= 24);
+    return { name, age: rest[rest.length - 1] || '', preview };
+  }
+
+  function wnListThreads() {
+    const inbox = document.querySelector(WN.inbox);
+    if (!inbox) return [];
+    return [...inbox.querySelectorAll(WN.preview)].filter(visible).map((el) => {
+      const info = wnRowInfo(el);
+      return { el, key: `${info.name} | ${info.preview}`.slice(0, 240), name: info.name, age: info.age };
+    });
+  }
+
+  /** Anciennete affichee dans la liste pour la conversation ouverte. */
+  function wnOpenAge() {
+    const name = findCustomerName();
+    return wnListThreads().find((row) => sameName(row.name, name))?.age || '';
+  }
+
+  async function wnOpenThread(row) {
+    let button = row.matches(WN.preview) ? row : row.querySelector(WN.preview) || row;
+    const { name } = wnRowInfo(button);
+    const beforeTitle = findCustomerName();
+    const beforeBody = wnBodyPrint();
+    const alreadyOpen = sameName(beforeTitle, name);
+
+    button.scrollIntoView({ block: 'nearest' });
+    await sleep(120);
+    // La liste recycle ses lignes en defilant : si celle-ci a ete redessinee,
+    // on la retrouve par son nom.
+    if (!button.isConnected) button = wnListThreads().find((r) => sameName(r.name, name))?.el;
+    if (!button) return false;
+    if (!alreadyOpen) button.click();
+
+    let opened = alreadyOpen;
+    for (let waited = 0; waited < 4000 && !opened; waited += 150) {
+      await sleep(150);
+      const title = findCustomerName();
+      opened = Boolean(title) && (sameName(title, name) || title !== beforeTitle);
+    }
+    if (!opened) return false;
+
+    // Le titre change avant les messages : on attend que le fil ne soit plus
+    // celui de la conversation precedente, puis qu'il ne bouge plus.
+    let stable = 0;
+    let last = null;
+    for (let waited = 0; waited < 7000 && stable < 2; waited += 200) {
+      await sleep(200);
+      const now = wnBodyPrint();
+      const loaded = now !== '' && (alreadyOpen || now !== beforeBody || waited >= 3000);
+      stable = loaded && now === last ? stable + 1 : 0;
+      last = now;
+    }
+    return true;
+  }
+
+  function wnRaw(map, maxRows) {
+    const rows = wnFlatten(map).slice(-maxRows);
+    if (!rows.some((r) => r.kind === 'message')) return null;
+    const customerName = findCustomerName();
+    return { threadId: threadIdFor(customerName), customerName, rows, listAge: wnOpenAge() };
+  }
+
+  /**
+   * Lit tout le fil ouvert : remonte jusqu'au premier message (les anciens se
+   * chargent en arrivant en haut), puis redescend pas a pas en relevant les
+   * messages, et laisse le fil en bas.
+   */
+  async function wnReadFullThread({ maxRounds = 80, maxRows = 800 } = {}) {
+    const thread = wnThread();
+    if (!thread?.list) return { raw: null, complete: false };
+    const scroller = thread.scroller || thread.list;
+    const map = new Map();
+    const lowest = () => Math.min(...map.keys());
+    const nudge = (top) => {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+    };
+    wnSnapshot(map, thread);
+
+    // 1. Remontee. Tant qu'un indicateur de chargement est affiche en tete,
+    // on laisse aux anciens messages le temps d'arriver.
+    let complete = false;
+    let idle = 0;
+    for (let round = 0; round < maxRounds && map.size < maxRows; round += 1) {
+      const before = `${lowest()}|${scroller.scrollHeight}`;
+      nudge(0);
+      const loading = [...thread.root.querySelectorAll('[role="status"], [aria-busy="true"]')].some(visible);
+      const patience = loading ? (idle === 0 ? 1600 : 800) : 700;
+      let changed = false;
+      for (let waited = 0; waited < patience && !changed; waited += 160) {
+        await sleep(160);
+        wnSnapshot(map, thread);
+        changed = `${lowest()}|${scroller.scrollHeight}` !== before;
+      }
+      idle = changed ? 0 : idle + 1;
+      // Un fil qui tient a l'ecran, sans chargement en cours : rien a remonter.
+      if (!changed && !loading && scroller.scrollHeight <= scroller.clientHeight + 4) idle += 1;
+      if (idle >= 2) {
+        complete = true;
+        break;
+      }
+    }
+
+    // 2. Descente : chaque pas laisse a la page le temps d'afficher.
+    const descend = async (step, wait) => {
+      nudge(0);
+      await sleep(wait);
+      for (let guard = 0; guard < 600; guard += 1) {
+        wnSnapshot(map, thread);
+        const max = scroller.scrollHeight - scroller.clientHeight;
+        if (scroller.scrollTop >= max - 4) break;
+        nudge(Math.min(max, scroller.scrollTop + Math.max(160, scroller.clientHeight * step)));
+        await sleep(wait);
+      }
+      wnSnapshot(map, thread);
+    };
+    const holes = () => Math.max(...map.keys()) - lowest() + 1 - map.size;
+    await descend(0.7, 140);
+    if (holes() > 0) await descend(0.4, 260);
+    if (holes() > 0) complete = false;
+
+    nudge(scroller.scrollHeight);
+    await sleep(120);
+    return { raw: wnRaw(map, maxRows), complete };
+  }
+
+  /**
+   * Lit toute la conversation ouverte, anciens messages compris.
+   * @returns {Promise<{raw: object|null, complete: boolean}>} `complete` faux si la lecture a ete plafonnee
+   */
+  async function readFullThread() {
+    if (wnActive()) return wnReadFullThread();
+    const older = await loadOlderMessages();
+    return { raw: readThreadRaw(), complete: older.complete };
   }
 
   // -------------------------------------------------------------- ecriture
@@ -647,7 +990,7 @@
   function submit() {
     const composer = findComposer();
     const button = findSendButton(composer);
-    if (button && !button.disabled) {
+    if (button && !isDisabled(button)) {
       button.click();
       return true;
     }
@@ -665,6 +1008,9 @@
   async function sendReply(value) {
     if (!fillComposer(value)) return { ok: false, error: 'Champ de saisie introuvable' };
     await sleep(150);
+    // Un bouton grise tant que le champ est vide met un instant a s'activer.
+    const button = findSendButton(findComposer());
+    for (let waited = 0; button && isDisabled(button) && waited < 1500; waited += 100) await sleep(100);
     if (!submit()) return { ok: false, error: "Bouton d'envoi introuvable" };
     await sleep(600);
     const composer = findComposer();
@@ -676,6 +1022,10 @@
 
   function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
+  }
+
+  function isDisabled(button) {
+    return Boolean(button.disabled) || button.getAttribute('aria-disabled') === 'true';
   }
 
   // ------------------------------------------------------------- diagnostic
@@ -695,14 +1045,19 @@
     const missing = Object.entries(found)
       .filter(([, ok]) => !ok)
       .map(([k]) => k);
+    const whatnot = wnActive();
+    // Sur Whatnot, l'auteur se lit dans la structure de la page : la signature
+    // calibree ne sert pas.
+    if (whatnot) delete found.outgoingSignature;
     return {
       ok: found.messageList && found.composer && found.sendButton,
       found,
-      missing,
+      missing: missing.filter((k) => k in found),
+      profile: whatnot ? 'whatnot' : null,
       calibrated: Object.keys(calibrated),
       // Sans signature calibree, la distinction client/boutique repose sur
       // l'alignement : ca marche souvent, mais ca merite une verification.
-      authorDetection: outgoingSignature ? 'calibree' : 'heuristique (alignement)',
+      authorDetection: whatnot ? 'structure de la page Whatnot' : outgoingSignature ? 'calibree' : 'heuristique (alignement)',
     };
   }
 
@@ -717,7 +1072,7 @@
 
   // Mots de date sans ambiguite : gardes en clair.
   const CLEAR_WORDS = new Set(
-    ('hier aujourd hui today yesterday now maintenant instant am pm ago il y a at le the min mins h j d sem w mo an ans ' +
+    ('hier aujourd hui today yesterday now maintenant instant am pm ago il y a at le the s m mn min mins h j d sem w mo an ans ' +
       'jours jour days day semaines semaine weeks week mois months month vu lu seen delivered sent read envoye distribue').split(' '),
   );
   // Jours et mois : remplaces par leur categorie. Beaucoup sont aussi des
@@ -758,7 +1113,7 @@
           const found = DATE_CLASSES.find(([, set]) => set.has(bare));
           if (found) return found[0] + token.replace(/[\p{L}]/gu, '');
         }
-        return token.replace(/\p{Lu}/gu, 'X').replace(/\p{L}/gu, 'x').replace(/\d/g, '9');
+        return token.replace(/\p{L}/gu, (c) => (c !== c.toLowerCase() ? 'X' : 'x')).replace(/\d/g, '9');
       })
       .join('');
   }
@@ -888,6 +1243,33 @@
       }
       describeRows(list, lines, { withAuthor: true });
     });
+
+    if (wnActive()) {
+      lines.push('', '== LECTURE WHATNOT ==');
+      safe('lecture', () => {
+        const thread = wnThread();
+        if (!thread?.list) {
+          lines.push('  aucun fil ouvert');
+        } else {
+          const map = new Map();
+          wnSnapshot(map, thread);
+          const rows = wnFlatten(map);
+          const keys = [...map.keys()].sort((a, b) => a - b);
+          const count = (kind, author) => rows.filter((r) => r.kind === kind && (!author || r.author === author)).length;
+          lines.push(
+            `  elements=${map.size} (numeros ${shape(String(keys[0] ?? ''))}…) | messages client=${count('message', 'customer')} boutique=${count('message', 'shop')} | separateurs=${count('date')} | en bas du fil=${wnAtBottom(thread) ? 'oui' : 'non'}`,
+          );
+          lines.push(`  suite: ${rows.map((r) => (r.kind === 'date' ? `[${shape(r.text, 30)}]` : r.author === 'shop' ? 'B' : 'C')).join(' ')}`.slice(0, 600));
+          lines.push(`  titre=${findCustomerName() ? 'oui' : 'NON'} | anciennete lue dans la liste="${shape(wnOpenAge(), 20)}"`);
+        }
+        const list = wnListThreads();
+        lines.push(`  liste: ${list.length} ligne(s) | anciennetes: ${[...new Set(list.map((row) => `"${shape(row.age, 16)}"`))].slice(0, 12).join(' ')}`);
+        lines.push(`  noms lus: ${list.filter((row) => row.name).length}/${list.length} | apercus lus: ${list.filter((row) => row.key.split(' | ')[1]).length}/${list.length}`);
+        const composer = findComposer();
+        const button = findSendButton(composer);
+        lines.push(`  bouton d'envoi: ${describe(button)}${button ? ` | grise=${isDisabled(button) ? 'oui' : 'non'}` : ''}`);
+      });
+    }
 
     lines.push('', '== ZONES DEFILANTES DE LA PAGE ==');
     safe('zones', () => {
@@ -1051,6 +1433,7 @@
     openThread,
     loadOlderMessages,
     readThreadRaw,
+    readFullThread,
     // reglage a distance
     structureReport,
     // exposes pour le debogage depuis la console

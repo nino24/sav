@@ -15,7 +15,7 @@
 import { appendFile, readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { datedMessages, lastMessageAt, summarize, scrubMessage, stableListKey } from '../core/history.js';
+import { datedMessages, parseAge, parseDateHint, dateShape, lastMessageAt, summarize, scrubMessage, stableListKey } from '../core/history.js';
 import { redact } from '../core/redact.js';
 import { identityKey } from './identity.js';
 
@@ -82,11 +82,13 @@ export class HistoryStore {
     const customerName = String(input.customerName || '');
     // Le pseudo sert a nettoyer les messages, puis disparait : il n'est ecrit
     // nulle part.
-    const messages = datedMessages(input.rows || [], harvestedAtMs).map((message) => ({
+    const dating = this.dating(input, harvestedAtMs);
+    const messages = datedMessages(input.rows || [], harvestedAtMs, dating).map((message) => ({
       ...message,
       text: scrubMessage(message.text, customerName, (t) => redact(t).text, { author: message.author }),
     }));
-    if (messages.length === 0) return { saved: false, reason: 'aucun message lisible', messages: 0 };
+    const unparsedDates = [...new Set(dating.unparsed)].slice(0, 8);
+    if (messages.length === 0) return { saved: false, reason: 'aucun message lisible', messages: 0, unparsedDates };
 
     const record = {
       // Empreintes : « la meme conversation », jamais « la conversation de X ».
@@ -110,7 +112,25 @@ export class HistoryStore {
       dated: messages.filter((m) => m.at).length,
       lastAt: last === null ? null : new Date(last).toISOString(),
       total: this.threads.size,
+      unparsedDates,
     };
+  }
+
+  /**
+   * Ce que la liste des conversations dit de l'anciennete du fil, et de quoi
+   * recueillir la forme des dates non reconnues (diagnostic).
+   */
+  dating(input, nowMs) {
+    const unparsed = [];
+    const raw = String(input.listAge || '').trim().slice(0, 40);
+    let listAgeMs = raw ? parseAge(raw) : null;
+    if (raw && listAgeMs === null) {
+      // Au-dela de quelques semaines, la liste affiche parfois une date.
+      const asDate = parseDateHint(raw, nowMs);
+      if (asDate !== null) listAgeMs = Math.max(0, nowMs - asDate);
+      else unparsed.push(`liste : ${dateShape(raw)}`);
+    }
+    return { listAgeMs, unparsed };
   }
 
   listKeyOf(raw) {
@@ -123,8 +143,10 @@ export class HistoryStore {
    * lancer une collecte, que la page est bien comprise (auteurs, dates).
    */
   preview(input) {
-    const messages = datedMessages(input.rows || [], Date.parse(input.harvestedAt) || this.now());
-    return summarize([{ messages }]);
+    const nowMs = Date.parse(input.harvestedAt) || this.now();
+    const dating = this.dating(input, nowMs);
+    const messages = datedMessages(input.rows || [], nowMs, dating);
+    return { ...summarize([{ messages }]), unparsedDates: [...new Set(dating.unparsed)].slice(0, 8) };
   }
 
   /**
