@@ -79,7 +79,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outils en ligne de commande : calibrage des seuils, diagnostic de l'API, analyse de l'historique. |
-| `test/` | 278 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 279 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -607,14 +607,29 @@ et une ancienneté : moins d'un jour, 1 à 7 jours, **plus de 7 jours** (le doss
 L'attente court depuis le premier message resté sans réponse. La liste des dossiers en
 attente donne, pour chacun, une référence, le dernier message du client et le vôtre.
 
+**Dans le panneau, sur Whatnot — lien « Suivi ».** C'est la vue de travail : l'outil
+parcourt la liste des conversations **sans en ouvrir aucune** (3 derniers mois, quelques
+secondes) et affiche, pseudo à l'appui, celles qui attendent une réponse — les non lues,
+d'après la liste elle-même, et les lues restées sans réponse, d'après l'historique —
+puis celles où vous attendez le client. **Ouvrir** amène à la conversation. Les pseudos
+sont lus sur la page au moment du parcours : le relais s'en sert pour retrouver une
+empreinte, et ne les écrit ni dans l'historique ni dans le journal. Une conversation lue
+qui a bougé depuis la dernière collecte n'a pas d'état connu : le panneau en donne le
+nombre et propose de mettre l'historique à jour.
+
+**Dans les options — rubrique « Suivi et export ».** La même analyse sur tout
+l'historique, sans pseudo : décompte par état et ancienneté, et liste des dossiers
+désignés par une référence et leurs derniers messages.
+
 Trois limites à connaître :
 
 - **le suivi date de la dernière collecte** : relancez-la pour le mettre à jour (elle ne
   relit que ce qui a changé) ;
 - **les conversations non lues ne sont pas ouvertes**, donc pas lues : le suivi indique
   seulement combien la collecte en a croisé, et depuis quand elles attendent ;
-- **aucun pseudo n'est conservé** : un dossier se retrouve par sa référence et son
-  contenu, pas par le nom du client. Les dates sont au jour près.
+- **aucun pseudo n'est conservé** : dans les options et les exports, un dossier se
+  retrouve par sa référence et son contenu ; seul le panneau, sur la page Whatnot, peut
+  afficher le nom. Les dates sont au jour près.
 
 ### Les exports
 
@@ -807,6 +822,7 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `POST /v1/history` | enregistre une conversation lue par le collecteur (nettoyée avant écriture) |
 | `POST /v1/history/reset` | efface l'historique collecté |
 | `POST /v1/history/unread` | anciennetés des conversations non lues croisées par la collecte |
+| `POST /v1/followup/lookup` | état de lignes de la liste lues en direct (rien n'est écrit) |
 | `GET /v1/followup` | suivi des dossiers : en attente de la boutique, du client, clos |
 | `GET /v1/export?what=conversations\|replies` | export CSV de l'historique ou du journal des réponses |
 | `POST /v1/history/known` | pour des lignes de la liste des conversations : déjà collectées ou non, et date du dernier message |
@@ -889,7 +905,7 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 ## Tests
 
 ```bash
-npm test    # 278 tests, ~2 s, aucun appel réseau
+npm test    # 279 tests, ~2 s, aucun appel réseau
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

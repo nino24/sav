@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 
 import { threadStatus, followUp, isClosing, asksSomething } from '../core/followup.js';
 import { conversationsCsv, repliesCsv, toCsv, shortId } from '../server/export.js';
+import { HistoryStore } from '../server/history.js';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 const DAY = 86400000;
 const NOW = Date.UTC(2026, 11, 21, 10);
@@ -129,4 +133,47 @@ test('export du journal : decision rapprochee de son issue, textes nettoyes', ()
   assert.ok(csv.includes('Bonjour [PRENOM],'));
   assert.ok(lines[2].includes('"transmis à un humain";"sans suite enregistrée"'));
   assert.equal(shortId('aaaaaaaa1111bbbb'), 'aaaaaaaa');
+});
+
+// ------------------------------------------------- suivi en direct (panneau)
+
+test('etat d\'une ligne de la liste : retrouve par le nom, sans rien ecrire', async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'sav-follow-'));
+  try {
+    const store = new HistoryStore({ dataDir, now: () => NOW });
+    await store.save({
+      threadId: 'name:lea_2',
+      customerName: 'lea_2',
+      listKey: 'lea_2 | Toujours rien',
+      listAge: '9 j',
+      rows: [
+        { kind: 'date', text: '1 déc. 10:00' },
+        { kind: 'message', author: 'customer', text: 'Où est mon colis ?' },
+        { kind: 'message', author: 'shop', text: 'Il est parti hier.' },
+        { kind: 'date', text: '12 déc. 09:00' },
+        { kind: 'message', author: 'customer', text: 'Toujours rien' },
+      ],
+    });
+    const before = await readFile(path.join(dataDir, 'history.jsonl'), 'utf8');
+
+    const [same, changed, unknown] = store.followLookup(
+      [
+        { name: 'Lea_2', key: 'lea_2 | Toujours rien', age: '9 j' },
+        // Un nouveau message est arrive depuis la collecte : l'etat n'est plus sur.
+        { name: 'lea_2', key: 'lea_2 | Vous êtes là ?', age: '5 m' },
+        { name: 'karim_1', key: 'karim_1 | Bonjour', age: '2 h' },
+      ],
+      NOW,
+    );
+    assert.deepEqual(same, { known: true, unchanged: true, status: 'awaiting_shop', level: 'cold', ageDays: 9, listDays: 9 });
+    assert.equal(changed.known, true);
+    assert.equal(changed.unchanged, false);
+    assert.equal(changed.listDays, 0);
+    assert.deepEqual(unknown, { known: false, unchanged: false, status: null, level: null, ageDays: null, listDays: 0 });
+
+    assert.equal(await readFile(path.join(dataDir, 'history.jsonl'), 'utf8'), before, 'la consultation n\'ecrit rien');
+    assert.ok(!before.includes('lea_2'));
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });

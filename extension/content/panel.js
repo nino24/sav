@@ -110,6 +110,11 @@
         text: 'Historique',
         onclick: () => emit('history'),
       }),
+      h('button', {
+        class: 'sav-link',
+        text: 'Suivi',
+        onclick: () => emit('followup'),
+      }),
     ]);
 
     root.append(toggle, header, controls, els.body, els.footer);
@@ -476,6 +481,97 @@
    * @param {string} [view.error]
    * @param {{onStart?: Function, onStop?: Function, onBack?: Function}} handlers
    */
+  /** « 3 jours », « aujourd'hui », ou l'anciennete telle qu'affichee par la liste. */
+  function waitText(item) {
+    if (item.days === null || item.days === undefined) return item.ageText ? `depuis ${item.ageText}` : 'date inconnue';
+    if (item.days === 0) return item.ageText ? `depuis ${item.ageText}` : 'aujourd\'hui';
+    return `depuis ${item.days} jour${item.days > 1 ? 's' : ''}`;
+  }
+
+  function followSection(title, items, describe, onOpen, limit = 40) {
+    if (!items.length) return [];
+    return [
+      h('div', { class: 'sav-reasons-title', text: `${title} (${items.length})` }),
+      h(
+        'ul',
+        { class: 'sav-follow' },
+        items.slice(0, limit).map((item) =>
+          h('li', { class: item.days > 7 ? 'sav-follow-cold' : '' }, [
+            h('span', { class: 'sav-follow-name', text: item.name }),
+            h('span', { class: 'sav-follow-state', text: describe(item) }),
+            h('button', { class: 'sav-link', text: 'Ouvrir', onclick: () => onOpen(item) }),
+          ]),
+        ),
+      ),
+      items.length > limit ? h('p', { class: 'sav-muted', text: `… et ${items.length - limit} autres, plus récents.` }) : null,
+    ];
+  }
+
+  /**
+   * Suivi des dossiers : qui attend une reponse, et depuis quand. Les noms
+   * viennent de la liste affichee par Whatnot ; ils ne sont pas enregistres.
+   * @param {object} view
+   * @param {'running'|'done'|'unavailable'} view.phase
+   * @param {number} [view.seen]
+   * @param {object} [view.result] { toHandle[], awaitingCustomer[], closed, notCollected, seen, reason }
+   * @param {{onStop?: Function, onRefresh?: Function, onOpen?: Function, onHistory?: Function}} handlers
+   */
+  function renderFollowUp(view, handlers = {}) {
+    clearCountdown();
+    const nodes = [h('div', { class: 'sav-reasons-title', text: 'Suivi des dossiers' })];
+    if (view.phase === 'unavailable') {
+      nodes.push(h('p', { class: 'sav-ko', text: view.error || 'Suivi indisponible sur cette page.' }));
+    } else if (view.phase === 'running') {
+      nodes.push(
+        h('p', { text: 'Parcours de la liste des conversations… Aucune n\'est ouverte.' }),
+        h('p', { class: 'sav-muted', text: `${view.seen || 0} conversation(s) vues` }),
+        h('button', { class: 'sav-btn sav-btn-ghost', text: 'Arrêter', onclick: handlers.onStop }),
+      );
+    } else {
+      const r = view.result;
+      const cold = r.toHandle.filter((item) => item.days > 7).length;
+      nodes.push(
+        h('p', {
+          class: r.toHandle.length ? (cold ? 'sav-ko' : '') : 'sav-ok',
+          text: r.toHandle.length
+            ? `${r.toHandle.length} conversation(s) attendent une réponse${cold ? `, dont ${cold} depuis plus de 7 jours` : ''}.`
+            : 'Aucune conversation n\'attend de réponse.',
+        }),
+        ...followSection(
+          'À traiter',
+          r.toHandle,
+          (item) => (item.kind === 'unread' ? `non lue, ${waitText(item)}` : `sans réponse ${waitText(item)}`),
+          handlers.onOpen,
+        ),
+        ...followSection(
+          'En attente du client',
+          r.awaitingCustomer,
+          (item) => `vous avez demandé une pièce ou une précision, ${waitText(item)}`,
+          handlers.onOpen,
+          20,
+        ),
+        h('p', {
+          class: 'sav-muted',
+          text: `${r.seen} conversation(s) parcourues${r.reason === 'stopped' ? ' (parcours arrêté)' : r.reason === 'horizon' ? ' (3 derniers mois)' : r.reason === 'max' ? ' (les plus récentes)' : ''} · ${r.closed} closes.`,
+        }),
+        r.notCollected
+          ? h('p', { class: 'sav-muted' }, [
+              h('span', {
+                text: `${r.notCollected} conversation(s) lues ne sont pas dans l'historique, ou ont changé depuis : leur état n'est pas connu. `,
+              }),
+              h('button', { class: 'sav-link', text: 'Mettre à jour l\'historique', onclick: handlers.onHistory }),
+            ])
+          : null,
+        h('p', { class: 'sav-muted', text: 'Les pseudos sont lus sur cette page : ils ne sont enregistrés nulle part.' }),
+        h('div', { class: 'sav-actions' }, [
+          h('button', { class: 'sav-btn sav-btn-primary', text: 'Actualiser', onclick: handlers.onRefresh }),
+        ]),
+      );
+    }
+    els.body.replaceChildren(...nodes.filter(Boolean));
+    expand();
+  }
+
   /** Formes des dates non reconnues : a transmettre pour completer la lecture. */
   function unparsedNote(shapes) {
     if (!shapes || !shapes.length) return null;
@@ -749,6 +845,7 @@
     renderHealth,
     renderCalibration,
     renderHarvest,
+    renderFollowUp,
     renderReport,
     startCountdown,
     clearCountdown,

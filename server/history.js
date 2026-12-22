@@ -16,6 +16,7 @@ import { appendFile, readFile, writeFile, mkdir, rename, rm } from 'node:fs/prom
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { datedMessages, parseAge, parseDateHint, dateShape, lastMessageAt, summarize, scrubMessage, stableListKey } from '../core/history.js';
+import { threadStatus } from '../core/followup.js';
 import { redact } from '../core/redact.js';
 import { identityKey } from './identity.js';
 
@@ -178,6 +179,38 @@ export class HistoryStore {
       lastAt.push(last === null ? null : new Date(last).toISOString());
     }
     return { known, lastAt };
+  }
+
+  /**
+   * Etat des dossiers pour des lignes de la liste des conversations, lues en
+   * direct dans la page. Le nom ne sert qu'a retrouver l'empreinte : il n'est
+   * ni enregistre ni journalise.
+   * @param {{name?: string, key?: string, age?: string}[]} rows
+   * @param {number} nowMs
+   * @returns {{known: boolean, unchanged: boolean, status: string|null, level: string|null, ageDays: number|null, listDays: number|null}[]}
+   *   `unchanged` : la ligne est telle qu'a la collecte — l'etat est a jour ;
+   *   `listDays` : anciennete du dernier message d'apres la liste
+   */
+  followLookup(rows = [], nowMs = this.now()) {
+    const byList = new Map();
+    for (const thread of this.all()) if (thread.listKey) byList.set(thread.listKey, thread);
+    return rows.map((row) => {
+      const ageMs = parseAge(String(row.age || '').slice(0, 40));
+      const listDays = ageMs === null ? null : Math.floor(ageMs / 86400000);
+      const listKey = this.listKeyOf(row.key);
+      const name = String(row.name || '').trim().toLowerCase();
+      const thread = (name && this.threads.get(identityKey(`name:${name}`, this.dataDir))) || byList.get(listKey);
+      if (!thread) return { known: false, unchanged: false, status: null, level: null, ageDays: null, listDays };
+      const state = threadStatus(thread.messages, nowMs);
+      return {
+        known: true,
+        unchanged: Boolean(listKey) && thread.listKey === listKey,
+        status: state.status,
+        level: state.level,
+        ageDays: state.ageDays,
+        listDays,
+      };
+    });
   }
 
   /**

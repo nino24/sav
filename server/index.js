@@ -267,6 +267,12 @@ async function handle(req, res) {
       await saveUnread(Array.isArray(body.ages) ? body.ages.slice(0, 2000) : []);
       return send(res, 200, { ok: true, unread });
     }
+    case 'POST /v1/followup/lookup': {
+      // Les noms recus ne servent qu'a retrouver des empreintes : rien n'est ecrit.
+      const body = await readJson(req);
+      const rows = Array.isArray(body.rows) ? body.rows.slice(0, 400) : [];
+      return send(res, 200, { rows: history.followLookup(rows, Date.now()) });
+    }
     case 'GET /v1/followup':
       return send(res, 200, { ...followUp(history.all(), Date.now(), { months: Number(url.searchParams.get('months')) || 6 }), unread });
     case 'GET /v1/export': {

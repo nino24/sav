@@ -464,6 +464,52 @@
     return best;
   }
 
+  /** Position de defilement de la liste des conversations (0 si elle ne defile pas). */
+  function threadListPosition() {
+    const list = findThreadList();
+    return (list && scrollerOf(list)?.scrollTop) || 0;
+  }
+
+  /** Replace la liste des conversations a une position donnee. */
+  async function scrollThreadListTo(top, { wait = 350 } = {}) {
+    const list = findThreadList();
+    const scroller = list && scrollerOf(list);
+    if (!scroller) return false;
+    scroller.scrollTop = Math.max(0, top);
+    scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+    await sleep(wait);
+    return true;
+  }
+
+  /**
+   * Ouvre la conversation d'un client donne, en la cherchant dans la liste :
+   * d'abord la ou elle a ete vue, puis depuis le haut. Reserve a la messagerie
+   * Whatnot, ou chaque ligne porte un nom.
+   * @param {string} name pseudo affiche dans la liste
+   * @param {{position?: number}} [hint] position de la liste ou la ligne a ete vue
+   * @returns {Promise<boolean>}
+   */
+  async function openThreadByName(name, { position } = {}) {
+    if (!wnActive() || !name) return false;
+    const find = () => wnListThreads().find((row) => sameName(row.name, name));
+    let row = find();
+    if (!row && Number.isFinite(position)) {
+      await scrollThreadListTo(position - 100);
+      row = find();
+    }
+    if (!row) {
+      await scrollThreadListTo(0);
+      let stuck = 0;
+      for (let step = 0; step < 150 && !row && stuck < 3; step += 1) {
+        row = find();
+        if (row) break;
+        stuck = (await scrollThreadList({ wait: 300 })) ? 0 : stuck + 1;
+        row = find();
+      }
+    }
+    return row ? wnOpenThread(row.el) : false;
+  }
+
   /**
    * Lignes visibles de la liste des conversations.
    * @returns {{el: Element, key: string}[]} `key` : texte de la ligne, sert d'empreinte
@@ -484,7 +530,7 @@
    * Fait defiler la liste des conversations d'un ecran.
    * @returns {Promise<boolean>} false si elle n'a pas bouge (fin de liste)
    */
-  async function scrollThreadList() {
+  async function scrollThreadList({ wait = 900 } = {}) {
     const list = findThreadList();
     if (!list) return false;
     const scroller = scrollerOf(list);
@@ -492,7 +538,7 @@
       const before = scroller.scrollTop;
       scroller.scrollTop = before + Math.max(120, scroller.clientHeight * 0.8);
       scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-      await sleep(900);
+      await sleep(wait);
       return scroller.scrollTop > before + 2;
     }
     const before = window.scrollY;
@@ -1457,6 +1503,10 @@
     loadOlderMessages,
     readThreadRaw,
     readFullThread,
+    // suivi des dossiers
+    threadListPosition,
+    scrollThreadListTo,
+    openThreadByName,
     // reglage a distance
     structureReport,
     // exposes pour le debogage depuis la console

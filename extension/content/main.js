@@ -29,6 +29,9 @@
     calibrating: false,
     // Collecte de l'historique en cours : ni analyse ni envoi automatiques.
     harvesting: false,
+    // Parcours de la liste pour le suivi des dossiers (aucune ouverture).
+    scanning: false,
+    stopScan: false,
   };
 
   // ------------------------------------------------------------ transport
@@ -87,6 +90,7 @@
     panel.on('health', () => panel.renderHealth(adapter.health()));
     panel.on('calibrate', startCalibration);
     panel.on('history', showHistory);
+    panel.on('followup', showFollowUp);
     panel.on('report', showReport);
     panel.on('copyReport', copyReport);
     panel.on('killswitch', async (enabled) => {
@@ -309,6 +313,112 @@
     call('outcome', { decisionId, status, threadId, ...extra });
   }
 
+  // ----------------------------------------------------- suivi des dossiers
+  //
+  // Parcourt la liste des conversations SANS en ouvrir aucune, et demande au
+  // relais l'etat de chacune d'apres l'historique collecte. Les pseudos restent
+  // dans cette page : le relais s'en sert pour retrouver une empreinte et ne
+  // les ecrit pas.
+
+  const FOLLOW_MAX_ROWS = 600;
+  const FOLLOW_HORIZON_DAYS = 90;
+
+  async function showFollowUp() {
+    if (state.harvesting) {
+      panel.flash('Collecte de l\'historique en cours : arrêtez-la d\'abord');
+      return;
+    }
+    if (state.scanning) return;
+    if (!adapter.health().detectsUnread) {
+      panel.renderFollowUp({ phase: 'unavailable', error: 'Le suivi fonctionne sur la messagerie Whatnot (tableau de bord vendeur, « Messages »).' });
+      return;
+    }
+    state.scanning = true;
+    state.stopScan = false;
+    const handlers = { onStop: () => { state.stopScan = true; } };
+    panel.renderFollowUp({ phase: 'running', seen: 0 }, handlers);
+
+    const seen = new Map();
+    let reason = 'end_of_list';
+    let error = '';
+    try {
+      const start = adapter.threadListPosition();
+      await adapter.scrollThreadListTo(0);
+      let idle = 0;
+      let oldStreak = 0;
+      while (idle < 3) {
+        if (state.stopScan) {
+          reason = 'stopped';
+          break;
+        }
+        const position = adapter.threadListPosition();
+        const fresh = adapter.listThreads().filter((row) => row.name && !seen.has(row.name));
+        if (fresh.length) {
+          const res = await call('followLookup', {
+            rows: fresh.map((row) => ({ name: row.name, key: row.key, age: row.age })),
+          });
+          if (!res.ok) {
+            error = `Relais injoignable : ${res.error}`;
+            break;
+          }
+          fresh.forEach((row, index) => {
+            const info = res.data.rows[index] || {};
+            seen.set(row.name, { name: row.name, unread: row.unread, ageText: row.age, position, ...info });
+            oldStreak = info.listDays !== null && info.listDays > FOLLOW_HORIZON_DAYS ? oldStreak + 1 : 0;
+          });
+          panel.renderFollowUp({ phase: 'running', seen: seen.size }, handlers);
+        }
+        if (oldStreak >= 8) {
+          reason = 'horizon';
+          break;
+        }
+        if (seen.size >= FOLLOW_MAX_ROWS) {
+          reason = 'max';
+          break;
+        }
+        const moved = await adapter.scrollThreadList({ wait: 350 });
+        const arrived = adapter.listThreads().some((row) => row.name && !seen.has(row.name));
+        idle = arrived ? 0 : idle + (moved ? 1 : 2);
+      }
+      await adapter.scrollThreadListTo(start);
+    } catch (err) {
+      error = err.message;
+    }
+    state.scanning = false;
+    if (error) {
+      panel.renderFollowUp({ phase: 'unavailable', error });
+      return;
+    }
+
+    const oldestFirst = (a, b) => (b.days ?? -1) - (a.days ?? -1);
+    const toHandle = [];
+    const awaitingCustomer = [];
+    let closed = 0;
+    let notCollected = 0;
+    for (const row of seen.values()) {
+      if (row.unread) toHandle.push({ ...row, kind: 'unread', days: row.listDays });
+      else if (!row.known || !row.unchanged) notCollected += 1;
+      else if (row.status === 'awaiting_shop') toHandle.push({ ...row, kind: 'unanswered', days: row.ageDays });
+      else if (row.status === 'awaiting_customer') awaitingCustomer.push({ ...row, days: row.ageDays });
+      else closed += 1;
+    }
+    panel.renderFollowUp(
+      {
+        phase: 'done',
+        result: { toHandle: toHandle.sort(oldestFirst), awaitingCustomer: awaitingCustomer.sort(oldestFirst), closed, notCollected, seen: seen.size, reason },
+      },
+      {
+        onRefresh: showFollowUp,
+        onHistory: showHistory,
+        onOpen: async (item) => {
+          panel.flash(`Ouverture de ${item.name}…`);
+          const opened = await adapter.openThreadByName(item.name, { position: item.position });
+          if (!opened) panel.flash('Conversation introuvable dans la liste : actualisez le suivi');
+        },
+      },
+    );
+  }
+
   // ------------------------------------------------- rapport de structure
 
   async function copyReport(report) {
@@ -377,7 +487,7 @@
   }
 
   async function startHarvest({ months, maxThreads }) {
-    if (state.harvesting || state.busy) return;
+    if (state.harvesting || state.busy || state.scanning) return;
     // Une decision en attente (compte a rebours d'envoi compris) est abandonnee :
     // elle concernait une conversation que la collecte va quitter.
     panel.clearCountdown();
