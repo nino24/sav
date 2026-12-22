@@ -85,6 +85,16 @@ exactement la même politique, sans logique dupliquée.
 
 ## Installation
 
+**Le plus simple :** installez Node.js (version LTS, nodejs.org), téléchargez le dossier,
+puis double-cliquez **`Demarrer-SAV.bat`** (Windows) ou **`Demarrer-SAV.command`** (Mac).
+Le lanceur installe les composants la première fois, crée le fichier `.env` avec
+l'**envoi automatique désactivé** (brouillons seulement), puis démarre le relais et
+affiche le jeton d'accès. Il sert ensuite à redémarrer le relais chaque jour. Passez
+alors directement à l'étape 4 (extension Chrome). Sur Mac, au premier lancement :
+clic droit → Ouvrir.
+
+Les étapes manuelles équivalentes :
+
 ### 1. Le relais
 
 ```bash

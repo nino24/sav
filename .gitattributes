@@ -1,0 +1,2 @@
+# Lanceur Windows : fins de ligne CRLF conservees telles quelles.
+*.bat -text
