@@ -150,7 +150,8 @@ test('etat d\'une ligne de la liste : retrouve par le nom, sans rien ecrire', as
         { kind: 'date', text: '1 déc. 10:00' },
         { kind: 'message', author: 'customer', text: 'Où est mon colis ?' },
         { kind: 'message', author: 'shop', text: 'Il est parti hier.' },
-        { kind: 'date', text: '12 déc. 09:00' },
+        // Les dates sont gardees au jour pres (midi) : le 11 a midi, vu le 21 a 10 h, fait 9 jours pleins.
+        { kind: 'date', text: '11 déc. 09:00' },
         { kind: 'message', author: 'customer', text: 'Toujours rien' },
       ],
     });
