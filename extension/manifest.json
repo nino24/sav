@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SAV Whatnot — assistant",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Classe les demandes SAV Whatnot, prepare les reponses et envoie seul les cas a faible risque, sous garde-fous.",
   "permissions": ["storage"],
   "host_permissions": ["https://www.whatnot.com/*", "http://127.0.0.1/*"],

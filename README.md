@@ -93,6 +93,14 @@ affiche le jeton d'accès. Il sert ensuite à redémarrer le relais chaque jour.
 alors directement à l'étape 4 (extension Chrome). Sur Mac, au premier lancement :
 clic droit → Ouvrir.
 
+**La clé Anthropic** (nécessaire au tri des demandes et à l'analyse de l'historique) :
+double-cliquez **`Configurer-cle-Anthropic.bat`** (Windows) ou
+**`Configurer-cle-Anthropic.command`** (Mac), collez la clé créée sur
+console.anthropic.com, validez. Elle n'est pas affichée, est vérifiée auprès d'Anthropic,
+puis écrite dans `.env` — nulle part ailleurs. Fermez ensuite la fenêtre du relais et
+relancez `Demarrer-SAV` : la clé n'est lue qu'au démarrage. Ne la collez jamais dans un
+message, un e-mail ou une conversation.
+
 Les étapes manuelles équivalentes :
 
 ### 1. Le relais
@@ -758,6 +766,7 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 
 | Symptôme | Cause probable |
 |---|---|
+| « Clé API Anthropic absente » ou « refusée » | lancez `Configurer-cle-Anthropic`, puis fermez et relancez le relais. « Plus de crédit » : rechargez le compte sur console.anthropic.com |
 | « Relais injoignable » dans le panneau | `npm start` n'est pas lancé, ou le jeton des options ne correspond plus (il est régénéré si `data/config.json` est supprimé) |
 | « Impossible de lire la conversation » | aucune conversation ouverte, ou fil remonté : revenez en bas. Si cela persiste, **Diagnostic** → **Rapport de structure** |
 | Les messages du client sont pris pour les vôtres | Whatnot a changé sa page : envoyez le rapport de structure. Hors Whatnot : refaites l'étape 2 de la calibration (bulle sortante) |

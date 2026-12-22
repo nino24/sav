@@ -327,8 +327,15 @@ async function startAnalysis(req, res, current) {
 /** Message d'erreur exploitable par un salarie, pas une trace technique. */
 function describeLlmError(err) {
   const message = String(err?.message || err);
-  if (err?.status === 401 || /api[_ -]?key|authentication|x-api-key|auth/i.test(message)) {
-    return 'Clé API Anthropic absente ou refusée : vérifiez ANTHROPIC_API_KEY côté relais, ou relancez l\'analyse sans modèle pour obtenir au moins les réponses récurrentes.';
+  const fallback = ' En attendant, l\'analyse « sans modèle » donne au moins les réponses récurrentes.';
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
+    return `Clé API Anthropic absente : double-cliquez « Configurer-cle-Anthropic » dans le dossier de l'outil, puis fermez et relancez le relais.${fallback}`;
+  }
+  if (/credit balance|billing/i.test(message)) {
+    return `Le compte Anthropic n'a plus de crédit : ajoutez-en sur console.anthropic.com (menu « Billing »), puis relancez l'analyse.${fallback}`;
+  }
+  if (err?.status === 401 || err?.status === 403 || /api[_ -]?key|authentication|x-api-key|auth/i.test(message)) {
+    return `Clé API Anthropic refusée (mal copiée, supprimée ou désactivée) : relancez « Configurer-cle-Anthropic » avec une clé valide, puis fermez et relancez le relais.${fallback}`;
   }
   return message;
 }
