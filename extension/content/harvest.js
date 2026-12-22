@@ -17,8 +17,10 @@
  *  - arret a tout moment, reprise sans relire ce qui l'a deja ete ;
  *  - arret de lui-meme une fois la fenetre (3 a 6 mois) depassee.
  *
- * Effet de bord a connaitre : ouvrir une conversation la marque comme lue dans
- * Whatnot, exactement comme si un salarie l'avait ouverte.
+ * Ouvrir une conversation la marque comme lue dans Whatnot. Les conversations
+ * NON LUES ne sont donc jamais ouvertes : elles servent au suivi de l'equipe.
+ * Elles seront collectees a une prochaine passe, une fois traitees. (Hors
+ * Whatnot, l'etat de lecture n'est pas detectable : l'ecran d'accueil le dit.)
  *
  * Expose `window.SAV_HARVEST`.
  */
@@ -47,6 +49,7 @@
       read: 0, // conversations ouvertes et lues
       saved: 0, // conversations enregistrees (nouvelles ou plus completes)
       alreadyKnown: 0, // sautees : deja collectees dans cet etat
+      unread: 0, // non lues : jamais ouvertes
       notOpened: 0, // clic sans effet
       empty: 0, // fil illisible
       refused: 0, // refusees par le relais
@@ -138,6 +141,11 @@
 
           processed.add(item.key);
           stats.seen += 1;
+          // Une conversation non lue reste non lue : on ne l'ouvre pas.
+          if (item.unread) {
+            stats.unread += 1;
+            continue;
+          }
           if (known[i]) {
             stats.alreadyKnown += 1;
             // Une conversation deja lue compte aussi pour savoir si l'on est
@@ -150,7 +158,7 @@
             continue;
           }
 
-          const opened = await adapter.openThread(item.el);
+          const opened = await adapter.openThread(item.el, { skipUnread: true });
           // La toute premiere conversation peut etre celle deja affichee.
           if (!opened && stats.read > 0) {
             stats.notOpened += 1;

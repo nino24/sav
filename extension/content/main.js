@@ -363,7 +363,7 @@
       if (res.ok) preview = res.data;
     }
     panel.renderHarvest(
-      { phase: 'idle', status: status.data, preview, error },
+      { phase: 'idle', status: status.data, preview, error, skipsUnread: Boolean(adapter.health().detectsUnread) },
       {
         onStart: startHarvest,
         onReset: async () => {

@@ -445,6 +445,7 @@
   const HARVEST_COUNTERS = [
     ['read', 'conversations lues'],
     ['messages', 'messages'],
+    ['unread', 'non lues, laissées telles quelles'],
     ['alreadyKnown', 'déjà collectées, sautées'],
     ['notOpened', 'non ouvertes'],
     ['empty', 'illisibles'],
@@ -500,6 +501,12 @@
       nodes.push(
         h('p', { class: view.error ? 'sav-ko' : 'sav-ok', text: view.error || view.outcome }),
         counterList(view.stats),
+        view.stats?.unread
+          ? h('p', {
+              class: 'sav-muted',
+              text: 'Les conversations non lues n\'ont pas été ouvertes. Elles seront collectées à une prochaine passe, une fois traitées.',
+            })
+          : null,
         unparsedNote(view.stats?.dateShapes),
         view.status
           ? h('p', {
@@ -557,7 +564,11 @@
         h('label', { class: 'sav-field' }, [h('span', { text: 'Volume' }), els.harvestMax]),
         h('ul', { class: 'sav-health' }, [
           h('li', { text: 'Lecture seule : rien n\'est écrit ni envoyé aux clients.' }),
-          h('li', { text: 'Les conversations ouvertes passent en « lues » dans Whatnot.' }),
+          h('li', {
+            text: view.skipsUnread
+              ? 'Les conversations non lues ne sont pas ouvertes : elles restent non lues.'
+              : 'Attention : ici, une conversation non lue ouverte par la collecte passe en « lue ».',
+          }),
           h('li', { text: 'Aucun pseudo, prénom, e-mail ou téléphone n\'est enregistré.' }),
         ]),
         view.error ? h('p', { class: 'sav-ko', text: view.error }) : null,

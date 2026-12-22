@@ -475,6 +475,8 @@
     return textRows(list).map((el) => ({
       el,
       key: text(el).replace(/\s+/g, ' ').slice(0, 240),
+      // Hors Whatnot, rien ne dit de facon sure si une conversation est lue.
+      unread: null,
     }));
   }
 
@@ -514,9 +516,9 @@
    * puis attend que le fil affiche ait change et soit stable.
    * @returns {Promise<boolean>} false si rien n'a change (deja ouverte, ou clic sans effet)
    */
-  async function openThread(row) {
+  async function openThread(row, options = {}) {
     if (!row?.isConnected) return false;
-    if (wnActive()) return wnOpenThread(row);
+    if (wnActive()) return wnOpenThread(row, options);
     const before = threadFingerprint();
     row.scrollIntoView({ block: 'center' });
     await sleep(120);
@@ -810,7 +812,19 @@
     lines = lines.filter((l) => !/^[•·\-–|]+$/.test(l));
     const name = lines[0] || '';
     const rest = lines.slice(1).filter((l) => !/^\d+$/.test(l) && l.length <= 24);
-    return { name, age: rest[rest.length - 1] || '', preview };
+    return { name, age: rest[rest.length - 1] || '', preview, unread: wnIsUnread(button) };
+  }
+
+  /**
+   * Conversation non lue : Whatnot met son apercu en gras (balise <strong>).
+   * Dans le doute — apercu introuvable — on la tient pour non lue : mieux vaut
+   * laisser une conversation de cote que la faire passer pour traitee.
+   */
+  function wnIsUnread(button) {
+    const previewEl = button?.querySelector?.(WN.previewText);
+    if (!previewEl) return true;
+    if (/^(STRONG|B)$/.test(previewEl.tagName) || previewEl.querySelector('strong, b')) return true;
+    return Number(getComputedStyle(previewEl).fontWeight) >= 600;
   }
 
   function wnListThreads() {
@@ -818,7 +832,7 @@
     if (!inbox) return [];
     return [...inbox.querySelectorAll(WN.preview)].filter(visible).map((el) => {
       const info = wnRowInfo(el);
-      return { el, key: `${info.name} | ${info.preview}`.slice(0, 240), name: info.name, age: info.age };
+      return { el, key: `${info.name} | ${info.preview}`.slice(0, 240), name: info.name, age: info.age, unread: info.unread };
     });
   }
 
@@ -828,7 +842,7 @@
     return wnListThreads().find((row) => sameName(row.name, name))?.age || '';
   }
 
-  async function wnOpenThread(row) {
+  async function wnOpenThread(row, { skipUnread = false } = {}) {
     let button = row.matches(WN.preview) ? row : row.querySelector(WN.preview) || row;
     const { name } = wnRowInfo(button);
     const beforeTitle = findCustomerName();
@@ -841,6 +855,8 @@
     // on la retrouve par son nom.
     if (!button.isConnected) button = wnListThreads().find((r) => sameName(r.name, name))?.el;
     if (!button) return false;
+    // Dernier controle au moment du clic : un message a pu arriver entre-temps.
+    if (skipUnread && !alreadyOpen && wnIsUnread(button)) return false;
     if (!alreadyOpen) button.click();
 
     let opened = alreadyOpen;
@@ -1058,6 +1074,8 @@
       // Sans signature calibree, la distinction client/boutique repose sur
       // l'alignement : ca marche souvent, mais ca merite une verification.
       authorDetection: whatnot ? 'structure de la page Whatnot' : outgoingSignature ? 'calibree' : 'heuristique (alignement)',
+      // La collecte de l'historique sait-elle laisser de cote les non lues ?
+      detectsUnread: whatnot,
     };
   }
 
@@ -1265,6 +1283,11 @@
         const list = wnListThreads();
         lines.push(`  liste: ${list.length} ligne(s) | anciennetes: ${[...new Set(list.map((row) => `"${shape(row.age, 16)}"`))].slice(0, 12).join(' ')}`);
         lines.push(`  noms lus: ${list.filter((row) => row.name).length}/${list.length} | apercus lus: ${list.filter((row) => row.key.split(' | ')[1]).length}/${list.length}`);
+        const tally = (values) => Object.entries(values.reduce((acc, v) => ({ ...acc, [v]: (acc[v] || 0) + 1 }), {})).map(([k, n]) => `${k}×${n}`).join(' ');
+        const previews = list.map((row) => row.el.querySelector(WN.previewText)).filter(Boolean);
+        lines.push(
+          `  non lues: ${list.filter((row) => row.unread).length}/${list.length} | balise de l'apercu: ${tally(previews.map((el) => el.tagName.toLowerCase()))} | graisse: ${tally(previews.map((el) => getComputedStyle(el).fontWeight))}`,
+        );
         const composer = findComposer();
         const button = findSendButton(composer);
         lines.push(`  bouton d'envoi: ${describe(button)}${button ? ` | grise=${isDisabled(button) ? 'oui' : 'non'}` : ''}`);

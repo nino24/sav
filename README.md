@@ -502,9 +502,12 @@ conversation (davantage pour les fils très longs), onglet au premier plan.
   tout moment.
 - **Il reprend où il s'est arrêté.** Une conversation déjà lue et sans nouveau message
   est sautée : la collecte peut se faire en plusieurs fois.
-- **Effet de bord :** une conversation ouverte passe en « lue » dans Whatnot, comme si
-  un salarié l'avait ouverte. Lancez donc la collecte une fois la messagerie du jour
-  traitée.
+- **Les conversations non lues ne sont jamais ouvertes.** Ouvrir une conversation la
+  fait passer en « lue » dans Whatnot, ce qui fausserait le suivi de l'équipe : le
+  collecteur reconnaît les non lues (aperçu en gras dans la liste), les laisse telles
+  quelles et les compte à part. Elles seront collectées à une prochaine passe, une fois
+  traitées. Dans le doute sur l'état d'une ligne, elle est tenue pour non lue. Hors
+  Whatnot, cet état n'est pas détectable : l'écran d'accueil l'indique.
 
 Si l'essai ou la ligne d'état montre une lecture incorrecte (aucune date reconnue,
 presque aucun message de la boutique), la collecte ne vaut rien : **Effacer l'historique
