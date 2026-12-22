@@ -28,7 +28,9 @@ import { runAnalysis, lastAnalysis } from './analysis-run.js';
 import { redact } from '../core/redact.js';
 import { scrubMessage, parseAge } from '../core/history.js';
 import { followUp } from '../core/followup.js';
-import { conversationsCsv, repliesCsv, readJournal } from './export.js';
+import { conversationsCsv, repliesCsv, readJournal, shortId } from './export.js';
+import { ConsignesStore, MARKS } from './consignes.js';
+import { chooseMessage, buildDraft, renderPlaybook, fillText, messageTitle, LINT_RULES } from '../core/playbook.js';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { VARIABLES, renderLibrary, renderTemplate, validateTemplate } from '../core/replies.js';
@@ -81,6 +83,10 @@ await replies.load();
 
 // Historique collecte par l'extension, et analyse qui en est tiree.
 const history = new HistoryStore({ dataDir: configStore.DATA_DIR });
+
+// Consignes de la boutique (messages types, dossiers a reprendre) et etats de
+// traitement marques par l'equipe.
+const consignes = await new ConsignesStore({ dataDir: configStore.DATA_DIR }).load();
 const proposals = new ProposalStore({ dataDir: configStore.DATA_DIR });
 await history.load();
 /** Conversations non lues vues a la derniere collecte (anciennetes seules). */
@@ -181,7 +187,8 @@ async function handle(req, res) {
     case 'POST /v1/outcome':
       return outcome(req, res);
     case 'GET /v1/config':
-      return send(res, 200, publicConfig(current));
+      // Avec les consignes de la boutique, tout est propose en brouillon.
+      return send(res, 200, { ...publicConfig(current), consignes: Boolean(consignes.get()) });
     case 'POST /v1/config': {
       const patch = await readJson(req);
       const updated = await configStore.update(patch);
@@ -271,8 +278,34 @@ async function handle(req, res) {
       // Les noms recus ne servent qu'a retrouver des empreintes : rien n'est ecrit.
       const body = await readJson(req);
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 400) : [];
-      return send(res, 200, { rows: history.followLookup(rows, Date.now()) });
+      return send(res, 200, { rows: history.followLookup(rows, Date.now()).map(publicLookup), consignes: Boolean(consignes.get()) });
     }
+    case 'POST /v1/followup/mark': {
+      // « Traite », « en attente du responsable (N+1) », ou retour a « a traiter ».
+      const body = await readJson(req);
+      const [row] = history.followLookup([{ name: body.name, key: body.key }], Date.now());
+      if (!row?.threadKey) return send(res, 400, { error: 'bad_request', message: 'conversation non identifiée' });
+      const state = MARKS.includes(body.state) ? body.state : 'a_traiter';
+      const mark = await consignes.setMark(row.threadKey, state, row.listKey);
+      await store.record({ type: 'mark', at: new Date().toISOString(), threadId: row.threadKey, state });
+      return send(res, 200, { ok: true, mark });
+    }
+    case 'GET /v1/consignes':
+      return send(res, 200, consignesView());
+    case 'POST /v1/consignes': {
+      const body = await readJson(req, MAX_HISTORY_BYTES);
+      const result = await consignes.save(body.content);
+      if (!result.saved) return send(res, 400, { error: 'bad_request', message: result.problems.join(' ') || 'Fichier non reconnu.' });
+      await store.record({ type: 'consignes_import', at: new Date().toISOString(), messages: consignes.get().messages.length });
+      return send(res, 200, consignesView());
+    }
+    case 'POST /v1/consignes/reset': {
+      await consignes.clear();
+      await store.record({ type: 'consignes_reset', at: new Date().toISOString() });
+      return send(res, 200, consignesView());
+    }
+    case 'POST /v1/consignes/case':
+      return resumeCase(req, res, current);
     case 'GET /v1/followup':
       return send(res, 200, { ...followUp(history.all(), Date.now(), { months: Number(url.searchParams.get('months')) || 6 }), unread });
     case 'GET /v1/export': {
@@ -394,6 +427,221 @@ async function startAnalysis(req, res, current) {
   return send(res, 202, { job: publicJob() });
 }
 
+/** Cause d'une classification indisponible, en un mot pour le journal. */
+function llmCause(err) {
+  const message = String(err?.message || err);
+  if (err instanceof RefusalError) return 'refus_modele';
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) return 'cle_absente';
+  if (/credit balance|billing/i.test(message)) return 'credit_epuise';
+  if (err?.status === 401 || err?.status === 403 || /api[_ -]?key|authentication|x-api-key/i.test(message)) return 'cle_refusee';
+  if (err?.status === 429 || /rate.?limit|quota/i.test(message)) return 'quota';
+  if (/timeout|timed out|ETIMEDOUT|abort/i.test(message)) return 'delai';
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|fetch failed|network|socket|connection/i.test(message)) return 'reseau';
+  if (err?.status >= 500) return 'service_indisponible';
+  return 'erreur';
+}
+
+const LLM_CAUSE_LABELS = {
+  cle_absente: 'clé Anthropic absente',
+  cle_refusee: 'clé Anthropic refusée',
+  credit_epuise: 'crédit Anthropic épuisé',
+  quota: 'quota Anthropic atteint',
+  delai: 'le modèle n\'a pas répondu à temps',
+  reseau: 'pas de connexion au modèle',
+  service_indisponible: 'service du modèle indisponible',
+  refus_modele: 'le modèle a décliné ce message',
+  erreur: 'modèle indisponible',
+};
+
+/** Ce que le navigateur recoit pour une ligne de la liste : jamais l'empreinte entiere. */
+function publicLookup(row) {
+  const { threadKey, listKey, ...rest } = row;
+  const ref = threadKey ? shortId(threadKey) : '';
+  const entry = row.known ? consignes.caseFor(ref) : null;
+  const blocked = row.known ? consignes.blockedFor(ref) : null;
+  return {
+    ...rest,
+    ref,
+    mark: threadKey ? consignes.markOf(threadKey, listKey) : null,
+    resume: entry
+      ? { priorite: entry.priorite, sujet: entry.sujet, raison: entry.raison, verification: entry.verification, dernier_message: entry.dernier_message }
+      : null,
+    blocked: blocked ? { commande: blocked.commande, date_limite_whatnot: blocked.date_limite_whatnot, situation: blocked.situation } : null,
+  };
+}
+
+/** Etat des consignes pour les options : resume, et dossiers a reprendre sans pseudo. */
+function consignesView() {
+  const summary = consignes.summary();
+  if (!summary.loaded) return summary;
+  const byRef = new Map(history.all().map((thread) => [shortId(thread.threadKey), thread]));
+  const playbook = consignes.get();
+  const blockedByRef = new Map(playbook.colis_bloques.map((b) => [b.conversation, b]));
+  return {
+    ...summary,
+    caseList: [...playbook.clients_a_reprendre].sort((a, b) => a.priorite - b.priorite).map((entry) => {
+      const thread = byRef.get(entry.conversation);
+      return {
+        ...entry,
+        collected: Boolean(thread),
+        mark: thread ? consignes.markOf(thread.threadKey)?.state || null : null,
+        date_limite_whatnot: blockedByRef.get(entry.conversation)?.date_limite_whatnot || '',
+      };
+    }),
+    blockedList: playbook.colis_bloques.map((entry) => {
+      const thread = byRef.get(entry.conversation);
+      return { ...entry, mark: thread ? consignes.markOf(thread.threadKey)?.state || null : null };
+    }),
+    messageList: playbook.messages.map((m) => ({ id: m.id, categorie: m.categorie, quand: m.quand, condition: m.condition, mode: m.mode, texte: m.texte })),
+  };
+}
+
+/**
+ * Triage avec les consignes de la boutique : un de ses messages, rempli avec
+ * les donnees de la commande, propose en brouillon. Rien ne part seul.
+ */
+async function playbookTriage({ res, playbook, thread, threadId, order, resolution, current, nowMs, classified, llmError }) {
+  // Nombre de lives distincts parmi les commandes recentes du client : c'est
+  // ce qui distingue « port paye deux fois » de « deux lives ».
+  const recent = [order, ...(resolution.candidates || [])].filter((o) => o?.reference && o.showId);
+  const lives = recent.length >= 2 ? new Set(recent.map((o) => o.showId)).size : null;
+
+  const preferred = classified?.classification.messageId || '';
+  const choice = chooseMessage(
+    playbook,
+    { messages: thread.messages, order, nowMs, lives },
+    classified ? { preferred, source: 'modèle' } : { source: 'mots-clés' },
+  );
+
+  // Rien a repondre (partage de live, dernier mot a la boutique) : pas de
+  // brouillon, pas de ligne au journal.
+  if (choice.ignore && !choice.messageId) {
+    return send(res, 200, { action: 'ignore', reasons: choice.reasons });
+  }
+
+  const draft = buildDraft(playbook, choice, { thread, order, nowMs, timeZone: current.timeZone });
+  const cause = llmError ? llmCause(llmError) : null;
+  const reasons = [...choice.reasons];
+  if (cause) reasons.push(`Message choisi par mots-clés (${LLM_CAUSE_LABELS[cause]}) : à relire.`);
+  if (draft.mode === 'auto') reasons.push('Cas simple : brouillon tant que l\'envoi automatique n\'est pas ouvert.');
+
+  const decision = {
+    action: draft.mode === 'humain' ? ACTION.ESCALATE : ACTION.DRAFT,
+    intent: draft.messageId || 'aucun',
+    intentLabel: draft.title,
+    reasons,
+    blockedBy: [
+      'mode_brouillon',
+      ...(draft.mode === 'humain' ? ['mode_humain'] : []),
+      ...(draft.missing.length ? ['variables_manquantes'] : []),
+      ...(cause ? ['classifier_keywords', `llm_${cause}`] : []),
+    ],
+    reply: null,
+    draft: draft.text,
+    draftSource: draft.text ? 'consignes' : null,
+    replyId: draft.messageId || undefined,
+    aiDraft: classified?.classification.draftReply || null,
+    missingInformation: [
+      ...draft.conditions.map((c) => `À vérifier : ${c}`),
+      ...draft.missing.map((m) => `À compléter : ${m}`),
+      ...(choice.alternative ? [`Autre message possible : ${messageTitle(playbook.messages.find((m) => m.id === choice.alternative))}`] : []),
+    ],
+    alerts: choice.alerts,
+    playbook: { messageId: draft.messageId, mode: draft.mode, source: choice.source, secondary: choice.secondary },
+    priority: draft.mode === 'humain' ? 'high' : 'normal',
+  };
+
+  const decisionId = randomUUID();
+  store.stashPending(decisionId, { threadId, action: decision.action, intent: decision.intent });
+  await store.record({
+    type: 'decision',
+    decisionId,
+    at: new Date(nowMs).toISOString(),
+    threadId,
+    customerKey: customerKey(thread.customerName),
+    lastCustomerMessage: journalText(choice.pendingText || thread.lastCustomerMessage, thread.customerName, 'customer', 800),
+    ...summarizeDecision(decision, thread.customerName),
+    classification: classified?.classification,
+    order: auditOrder(order),
+    usage: classified?.usage,
+    model: classified?.model,
+    error: llmError ? llmError.message : undefined,
+  });
+
+  return send(res, 200, {
+    decisionId,
+    ...decision,
+    classification: classified?.classification,
+    order: orderCard(order),
+    candidates: (resolution.candidates || []).map(orderCard),
+    library: renderPlaybook(playbook, { thread, order, nowMs, timeZone: current.timeZone, suggested: draft.messageId, text: choice.pendingText }),
+    lint: LINT_RULES,
+    autoSendDelayMs: 0,
+  });
+}
+
+/**
+ * Dossier « a reprendre » des consignes, ouvert depuis l'onglet Traiter : la
+ * reponse preparee, ce qu'il faut verifier avant, en brouillon.
+ * Corps : { name, key } — la ligne de la liste, lue dans la page.
+ */
+async function resumeCase(req, res, current) {
+  const body = await readJson(req);
+  const nowMs = Date.now();
+  const [row] = history.followLookup([{ name: body.name, key: body.key, age: body.age }], nowMs);
+  const playbook = consignes.get();
+  const entry = row?.known && playbook ? consignes.caseFor(shortId(row.threadKey)) : null;
+  if (!entry) return send(res, 404, { error: 'not_found', message: 'Aucun dossier à reprendre pour cette conversation.' });
+
+  const blocked = consignes.blockedFor(entry.conversation);
+  const thread = { customerName: String(body.name || ''), messages: [] };
+  const resolution = await resolveSafely({ customerName: thread.customerName, text: '' });
+  const filled = fillText(entry.reponse, {});
+  const decision = {
+    action: ACTION.DRAFT,
+    intent: 'reprise',
+    intentLabel: `À reprendre · ${entry.sujet}`,
+    reasons: [
+      entry.raison,
+      row.unchanged ? null : 'La conversation a bougé depuis la collecte : relire le fil avant d\'envoyer.',
+      'Réponse préparée à partir de l\'export : rien n\'est envoyé sans validation.',
+    ].filter(Boolean),
+    blockedBy: ['mode_brouillon', 'reprise'],
+    reply: null,
+    draft: filled.text,
+    draftSource: 'consignes',
+    replyId: 'reprise',
+    aiDraft: null,
+    missingInformation: [
+      entry.verification ? `À vérifier : ${entry.verification}` : null,
+      blocked?.date_limite_whatnot ? `Limite Whatnot : ${blocked.date_limite_whatnot}` : null,
+      ...filled.missing.map((m) => `À compléter : ${m}`),
+    ].filter(Boolean),
+    alerts: [],
+    playbook: { messageId: 'reprise', mode: 'brouillon', source: 'dossier à reprendre', secondary: [] },
+    priority: entry.priorite === 1 ? 'high' : 'normal',
+  };
+  const decisionId = randomUUID();
+  store.stashPending(decisionId, { threadId: row.threadKey, action: decision.action, intent: decision.intent });
+  await store.record({
+    type: 'decision',
+    decisionId,
+    at: new Date(nowMs).toISOString(),
+    threadId: row.threadKey,
+    ...summarizeDecision(decision, thread.customerName),
+    order: auditOrder(resolution.order),
+  });
+  return send(res, 200, {
+    decisionId,
+    ...decision,
+    order: orderCard(resolution.order),
+    candidates: (resolution.candidates || []).map(orderCard),
+    library: renderPlaybook(playbook, { thread, order: resolution.order, nowMs, timeZone: current.timeZone }),
+    lint: LINT_RULES,
+    autoSendDelayMs: 0,
+  });
+}
+
 /** Message d'erreur exploitable par un salarie, pas une trace technique. */
 function describeLlmError(err) {
   const message = String(err?.message || err);
@@ -459,10 +707,16 @@ async function triage(req, res, current) {
 
   const library = replies.library();
 
+  const playbook = consignes.get();
   let classified;
   try {
-    classified = await classify({ thread, order, config: current });
+    classified = await classify({ thread, order, config: current, playbook });
   } catch (err) {
+    // Avec les consignes de la boutique, l'absence de modele n'arrete rien : le
+    // message est choisi par mots-cles et d'apres l'etat de la commande.
+    if (playbook) {
+      return playbookTriage({ res, playbook, thread, threadId, order, resolution, current, nowMs, classified: null, llmError: err });
+    }
     // Aucune classification : on ne devine pas, la conversation part en
     // relecture humaine avec le motif technique.
     const decision = {
@@ -474,7 +728,7 @@ async function triage(req, res, current) {
           ? 'Le modele a decline la classification de ce message'
           : `Classification indisponible : ${err.message}`,
       ],
-      blockedBy: ['classifier_unavailable'],
+      blockedBy: ['classifier_unavailable', `llm_${llmCause(err)}`],
       reply: null,
       draft: null,
       missingInformation: [],
@@ -519,6 +773,10 @@ async function triage(req, res, current) {
       resolution = again;
       order = again.order;
     }
+  }
+
+  if (playbook) {
+    return playbookTriage({ res, playbook, thread, threadId, order, resolution, current, nowMs, classified, llmError: null });
   }
 
   const decision = decide({
@@ -777,7 +1035,12 @@ function summarizeDecision(decision, customerName = '') {
     reasons: decision.reasons,
     blockedBy: decision.blockedBy,
     priority: decision.priority,
-    replyText: decision.reply?.text ? journalText(decision.reply.text, customerName) : undefined,
+    // Le texte propose, qu'il parte seul ou qu'il soit un brouillon : c'est lui
+    // qu'on compare ensuite a ce qui a ete envoye.
+    replyText: decision.reply?.text || decision.draft ? journalText(decision.reply?.text || decision.draft, customerName) : undefined,
+    playbook: decision.playbook
+      ? { messageId: decision.playbook.messageId, mode: decision.playbook.mode, source: decision.playbook.source, secondary: decision.playbook.secondary }
+      : undefined,
     replyId: decision.reply?.id || decision.replyId,
     draftSource: decision.draftSource,
     reroutedFrom: decision.reroutedFrom,

@@ -503,6 +503,11 @@ const FOLLOW_STATES = [
   ['awaiting_shop', 'En attente de la boutique'],
   ['awaiting_customer', 'En attente du client'],
 ];
+const FOLLOW_LABELS = {
+  awaiting_shop: 'En attente de la boutique',
+  awaiting_customer: 'En attente du client',
+  to_check: 'Répondu, à vérifier',
+};
 
 async function loadFollowUp() {
   const res = await send('followUp');
@@ -513,7 +518,7 @@ async function loadFollowUp() {
   const data = res.data;
   const toAnswer = Object.values(data.counts.awaiting_shop).reduce((a, b) => a + b, 0);
   $('followSummary').textContent = data.threads
-    ? `${data.threads} conversation(s) collectée(s) : ${toAnswer} attendent une réponse de la boutique, dont ${data.counts.awaiting_shop.cold} depuis plus de ${data.staleDays} jours ; ${data.counts.closed} sont closes.`
+    ? `${data.threads} conversation(s) collectée(s) : ${toAnswer} attendent une réponse de la boutique, dont ${data.counts.awaiting_shop.cold} depuis plus de ${data.staleDays} jours ; ${data.counts.to_check} répondues mais à vérifier ; ${data.counts.answered} répondues sans retour du client ; ${data.counts.closed} closes par un remerciement.`
     : 'Aucune conversation collectée pour l\'instant.';
   $('exportConversations').disabled = !data.threads;
 
@@ -537,7 +542,7 @@ async function loadFollowUp() {
   box.replaceChildren();
   for (const item of data.cases) {
     const card = el('div', { className: 'proposal' });
-    const who = item.status === 'awaiting_shop' ? 'En attente de la boutique' : 'En attente du client';
+    const who = FOLLOW_LABELS[item.status] || item.status;
     const age = item.ageDays === null ? 'date inconnue' : item.ageDays === 0 ? 'aujourd\'hui' : `depuis ${item.ageDays} jour(s)`;
     card.appendChild(el('strong', {}, `${who} — ${age}`));
     card.appendChild(el('span', { className: 'hint' }, `  réf. ${item.id} · ${item.messages} message(s), dont ${item.shopReplies} de la boutique`));
@@ -583,3 +588,90 @@ function initFollowUp() {
 }
 
 initFollowUp();
+
+// ------------------------------------------------- consignes de la boutique
+
+const MARK_LABELS = { traite: 'traité', n1: 'responsable (N+1)' };
+
+function renderConsignes(data) {
+  $('consignesReset').hidden = !data.loaded;
+  $('consignesCasesBox').hidden = !data.loaded || !data.caseList?.length;
+  $('consignesMessagesBox').hidden = !data.loaded;
+  const problems = $('consignesProblems');
+  problems.replaceChildren(...(data.problems || []).map((p) => el('li', {}, p)));
+  if (!data.loaded) {
+    $('consignesSummary').textContent = 'Aucune consigne importée : l\'outil utilise les réponses enregistrées ci-dessus.';
+    return;
+  }
+  $('consignesSummary').textContent =
+    `Consignes ${data.version ? `du ${data.version} ` : ''}importées le ${dayOf(data.importedAt)} : ${data.messages} messages ` +
+    `(${data.modes.auto} simples, ${data.modes.brouillon} à relire, ${data.modes.humain} à décider par une personne), ` +
+    `${data.cases} dossier(s) à reprendre, ${data.blocked} colis bloqué(s). ` +
+    `${data.adresse === 'vouvoiement' ? 'Vouvoiement' : 'Tutoiement'}. Tout est proposé en brouillon.`;
+
+  const cases = $('consignesCases').querySelector('tbody');
+  cases.replaceChildren();
+  for (const item of data.caseList || []) {
+    const tr = el('tr');
+    for (const value of [
+      String(item.priorite),
+      item.conversation,
+      item.dernier_message,
+      item.sujet,
+      item.verification,
+      item.date_limite_whatnot,
+      MARK_LABELS[item.mark] || (item.collected ? 'à traiter' : 'à traiter (pas collectée sur ce poste)'),
+    ]) tr.appendChild(el('td', {}, value || '—'));
+    cases.appendChild(tr);
+  }
+  $('consignesCasesBox').querySelector('summary').textContent =
+    `Dossiers à reprendre (${(data.caseList || []).filter((c) => c.mark !== 'traite').length} restants sur ${data.cases})`;
+
+  const messages = $('consignesMessages').querySelector('tbody');
+  messages.replaceChildren();
+  for (const item of data.messageList || []) {
+    const tr = el('tr');
+    tr.title = item.texte;
+    for (const value of [item.categorie, item.quand, item.mode, item.condition]) tr.appendChild(el('td', {}, value || '—'));
+    messages.appendChild(tr);
+  }
+  $('consignesMessagesBox').querySelector('summary').textContent = `Messages types (${data.messages}) — survolez une ligne pour lire le texte`;
+}
+
+async function loadConsignes() {
+  const res = await send('consignes');
+  if (res.ok) renderConsignes(res.data);
+  else $('consignesSummary').textContent = `Consignes indisponibles : ${res.error}`;
+}
+
+function initConsignes() {
+  const say = (text, cls = '') => {
+    $('consignesState').textContent = text;
+    $('consignesState').className = cls;
+  };
+  $('consignesImport').addEventListener('click', async () => {
+    const file = $('consignesFile').files[0];
+    if (!file) return say('Choisissez d\'abord le fichier sav-messages.json.', 'ko');
+    let content;
+    try {
+      content = JSON.parse(await file.text());
+    } catch {
+      return say('Ce fichier n\'est pas un JSON lisible.', 'ko');
+    }
+    say('Import…');
+    const res = await send('consignesImport', { content });
+    if (!res.ok) return say(`Échec : ${res.error}`, 'ko');
+    say('Consignes importées.', 'ok');
+    renderConsignes(res.data);
+  });
+  $('consignesReset').addEventListener('click', async () => {
+    if (!window.confirm('Retirer les consignes ? L\'outil reviendra aux réponses enregistrées. Les états « traité » et « N+1 » sont conservés.')) return;
+    const res = await send('consignesReset');
+    if (!res.ok) return say(`Échec : ${res.error}`, 'ko');
+    say('Consignes retirées.');
+    renderConsignes(res.data);
+  });
+  loadConsignes();
+}
+
+initConsignes();

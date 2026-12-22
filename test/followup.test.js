@@ -32,7 +32,7 @@ test('demande de la boutique : question, bordereau, photo', () => {
 test('le client a ecrit en dernier : en attente de la boutique, avec son anciennete', () => {
   assert.deepEqual(
     threadStatus([customer('Où est mon colis ?', 0)], NOW),
-    { status: 'awaiting_shop', level: 'recent', ageDays: 0, since: at(0) },
+    { status: 'awaiting_shop', level: 'recent', ageDays: 0, since: at(0), check: false, relances: 0 },
   );
   assert.equal(threadStatus([customer('Où est mon colis ?', 3)], NOW).level, 'late');
   const cold = threadStatus([customer('Bonjour', 30), shop('Bonjour, votre colis est parti.', 30), customer('Toujours rien', 12)], NOW);
@@ -60,7 +60,36 @@ test('la boutique a demande une piece : en attente du client', () => {
   );
   assert.equal(state.status, 'awaiting_customer');
   assert.equal(state.level, 'cold');
-  assert.equal(threadStatus([customer('Où est mon colis ?', 3), shop('Il arrive demain.', 3)], NOW).status, 'closed');
+  // Repondu, sans retour du client : ce n'est pas « clos », personne n'a confirme.
+  assert.equal(threadStatus([customer('Où est mon colis ?', 3), shop('Il arrive demain.', 3)], NOW).status, 'answered');
+});
+
+test('partages de live et messages vides : ni demande ni reponse', () => {
+  const share = customer('[photo] maboutique\nmar. 22 déc. • 20:30\nMode', 0);
+  assert.equal(threadStatus([customer('Où est mon colis ?', 5), shop('Il arrive demain.', 5), share], NOW).status, 'answered');
+  assert.equal(threadStatus([customer('Où est mon colis ?', 5), shop('Il arrive demain.', 5), customer('Bien reçu, merci !', 2), share], NOW).status, 'closed');
+  // Un partage ne masque pas une vraie demande restee sans reponse.
+  const pending = threadStatus([customer('Où est mon colis ?', 5), share, customer('', 1)], NOW);
+  assert.equal(pending.status, 'awaiting_shop');
+  assert.equal(pending.ageDays, 5);
+});
+
+test('repondu mais a verifier : client relance plusieurs fois, ou meme texte envoye deux fois', () => {
+  const generic = 'Bonjour, ta commande est partie de chez nous. Le transporteur scanne les colis à son dépôt, le suivi a donc du retard. Bonne journée !';
+  const relaunched = threadStatus(
+    [customer('Où est mon colis ?', 20), shop('Il arrive.', 20), customer('Toujours rien', 12), shop('Patience.', 12), customer('Vraiment rien…', 6), shop('On regarde.', 6)],
+    NOW,
+  );
+  assert.equal(relaunched.status, 'answered');
+  assert.equal(relaunched.relances, 2);
+  assert.equal(relaunched.check, true);
+  const repeated = threadStatus([customer('Où est mon colis ?', 9), shop(generic, 9), customer('Toujours rien', 3), shop(generic, 3)], NOW);
+  assert.equal(repeated.check, true);
+  assert.equal(threadStatus([customer('Où est mon colis ?', 3), shop('Il arrive demain.', 3)], NOW).check, false);
+
+  const report = followUp([{ threadKey: 'ffffffff0000', messages: [customer('Où est mon colis ?', 9), shop(generic, 9), customer('Toujours rien', 3), shop(generic, 3)] }], NOW);
+  assert.equal(report.counts.to_check, 1);
+  assert.equal(report.cases[0].status, 'to_check');
 });
 
 test('sans date : l\'etat reste connu, pas l\'anciennete', () => {
@@ -109,7 +138,7 @@ test('export des conversations : une ligne par message, statut et reference', ()
   const lines = csv.trim().split('\r\n');
   assert.equal(lines.length, 1 + 5);
   assert.ok(csv.startsWith('\uFEFF'), 'BOM pour Excel');
-  assert.equal(lines[0], '"conversation";"n";"date";"auteur";"texte";"statut_conversation";"anciennete";"jours_attente";"collecte_le"');
+  assert.equal(lines[0], '"conversation";"n";"date";"auteur";"texte";"statut_conversation";"anciennete";"jours_attente";"collecte_le";"date_approx";"nature"');
   // La conversation la plus recente d'abord.
   assert.ok(lines[1].startsWith('"bbbbbbbb";"1";'));
   assert.ok(lines[2].includes('"boutique"') && lines[2].includes('"en attente du client"'));
@@ -166,11 +195,20 @@ test('etat d\'une ligne de la liste : retrouve par le nom, sans rien ecrire', as
       ],
       NOW,
     );
-    assert.deepEqual(same, { known: true, unchanged: true, status: 'awaiting_shop', level: 'cold', ageDays: 9, listDays: 9 });
+    assert.deepEqual(
+      { known: same.known, unchanged: same.unchanged, status: same.status, level: same.level, ageDays: same.ageDays, listDays: same.listDays },
+      { known: true, unchanged: true, status: 'awaiting_shop', level: 'cold', ageDays: 9, listDays: 9 },
+    );
+    assert.match(same.threadKey, /^[0-9a-f]{24}$/);
     assert.equal(changed.known, true);
     assert.equal(changed.unchanged, false);
     assert.equal(changed.listDays, 0);
-    assert.deepEqual(unknown, { known: false, unchanged: false, status: null, level: null, ageDays: null, listDays: 0 });
+    assert.equal(unknown.known, false);
+    assert.equal(unknown.status, null);
+    assert.equal(unknown.listDays, 0);
+    // Une conversation jamais collectee garde une empreinte : l'equipe peut la marquer.
+    assert.match(unknown.threadKey, /^[0-9a-f]{24}$/);
+    assert.notEqual(unknown.threadKey, same.threadKey);
 
     assert.equal(await readFile(path.join(dataDir, 'history.jsonl'), 'utf8'), before, 'la consultation n\'ecrit rien');
     assert.ok(!before.includes('lea_2'));

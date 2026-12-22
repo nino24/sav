@@ -1,0 +1,30 @@
+{
+  "version": "2026-01-01",
+  "langue": "fr",
+  "adresse": "tutoiement",
+  "mode_global": "brouillon",
+  "defauts_connus": ["lampe solaire", "vernis"],
+  "messages": [
+    { "id": "rel_cloture", "categorie": "Relation", "quand": "Le client remercie", "condition": "", "mode": "auto", "texte": "Avec plaisir, bonne journée !" },
+    { "id": "rel_fache", "categorie": "Relation", "quand": "Client en colère", "condition": "", "mode": "humain", "texte": "{salut} Je comprends ta colère, je regarde ton dossier moi-même." },
+    { "id": "exp_preparation", "categorie": "Expédition", "quand": "Étiquette créée depuis moins de 5 jours", "condition": "Colis pas encore parti", "mode": "auto", "texte": "{salut} Ta commande du {date_live} est en préparation, elle part avant le {date_limite}." },
+    { "id": "exp_parti_colissimo", "categorie": "Expédition", "quand": "Colis parti en Colissimo", "condition": "Suivi qui montre un départ", "mode": "auto", "texte": "{salut} Ton colis est parti de notre entrepôt en Colissimo, tu le reçois en général sous quelques jours. État du suivi : {etat_suivi}." },
+    { "id": "exp_parti_mondial", "categorie": "Expédition", "quand": "Colis parti en Mondial Relay", "condition": "Suivi qui montre un départ", "mode": "auto", "texte": "{salut} Ton colis est parti de notre entrepôt en Mondial Relay, tu le reçois en général sous quelques jours. État du suivi : {etat_suivi}." },
+    { "id": "exp_bloque", "categorie": "Expédition", "quand": "Plus de 10 jours sans mouvement", "condition": "", "mode": "brouillon", "texte": "{salut} Ton colis n'avance plus, désolé. Demande le remboursement à Whatnot avant le {date_limite_whatnot}." },
+    { "id": "exp_transporteur_dit_non_recu", "categorie": "Expédition", "quand": "Le transporteur dit ne pas avoir reçu le colis", "condition": "", "mode": "humain", "texte": "{salut} Je vérifie avec {transporteur} et je reviens vers toi le {jour_rappel}." },
+    { "id": "exp_espagnol", "categorie": "Expédition", "quand": "Client qui écrit en espagnol", "condition": "", "mode": "brouillon", "texte": "Hola, tu pedido está en preparación." },
+    { "id": "manq_listing", "categorie": "Article manquant", "quand": "Il manque un article", "condition": "", "mode": "brouillon", "texte": "{salut} Désolé pour l'article manquant. Envoie-nous la feuille du colis et une photo des produits avec leur numéro." },
+    { "id": "prod_defaut_connu", "categorie": "Produit défectueux", "quand": "Défaut déjà signalé", "condition": "Produit dans la liste des défauts connus", "mode": "brouillon", "texte": "{salut} Tu n'es pas le seul à nous le signaler sur {produit}. Demande le remboursement à Whatnot avant le {date_limite_whatnot}." },
+    { "id": "prod_defaut_hors_delai", "categorie": "Produit défectueux", "quand": "Délai Whatnot dépassé", "condition": "", "mode": "humain", "texte": "{salut} Le délai Whatnot est passé, je regarde ce qu'on peut faire." },
+    { "id": "port_doublon", "categorie": "Frais de port", "quand": "Port payé deux fois sur le même live", "condition": "Commandes du même live", "mode": "brouillon", "texte": "{salut} Tu as raison, le port a été compté deux fois : on te rembourse {montant}." },
+    { "id": "port_deux_lives", "categorie": "Frais de port", "quand": "Port payé sur deux lives différents", "condition": "Commandes de deux lives", "mode": "auto", "texte": "{salut} Les frais de port se paient une fois par live." },
+    { "id": "give_gros_lot", "categorie": "Giveaway", "quand": "Giveaway de forte valeur", "condition": "", "mode": "humain", "texte": "{salut} Je regarde ton giveaway avec le responsable." }
+  ],
+  "clients_a_reprendre": [
+    { "priorite": 2, "conversation": "aaaaaaaa", "dernier_message": "20/12", "sujet": "Facture", "raison": "Sans réponse", "verification": "Faire la facture", "reponse": "Bonjour, désolé pour le retard. Je te rappelle [JOUR] à [HEURE]." },
+    { "priorite": 1, "conversation": "bbbbbbbb", "dernier_message": "21/12", "sujet": "Article manquant", "raison": "A envoyé la feuille, écrire à test@example.com", "verification": "Vérifier le picking", "reponse": "Bonjour, désolé pour l'attente." }
+  ],
+  "colis_bloques_novembre": [
+    { "conversation": "bbbbbbbb", "commande": "27/11", "date_limite_whatnot": "27/12", "situation": "Jamais parti" }
+  ]
+}

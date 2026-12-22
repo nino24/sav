@@ -112,7 +112,7 @@
       }),
       h('button', {
         class: 'sav-link',
-        text: 'Suivi',
+        text: 'Traiter',
         onclick: () => emit('followup'),
       }),
     ]);
@@ -153,7 +153,15 @@
    */
   function renderDecision(decision, handlers) {
     clearCountdown();
-    const badge = ACTION_LABELS[decision.action] || ACTION_LABELS.draft;
+    let badge = ACTION_LABELS[decision.action] || ACTION_LABELS.draft;
+    // Avec les consignes de la boutique : rien ne part seul, et « humain »
+    // veut dire qu'une personne verifie et decide.
+    if (decision.playbook) {
+      badge =
+        decision.playbook.mode === 'humain'
+          ? { text: 'Une personne décide', cls: 'sav-badge-escalate' }
+          : { text: 'Brouillon à valider', cls: 'sav-badge-draft' };
+    }
     const nodes = [];
 
     nodes.push(
@@ -178,13 +186,23 @@
     // l'apport de l'API Whatnot : etat reel du colis et numero de suivi.
     nodes.push(renderOrderBlock(decision, handlers));
 
+    if (decision.alerts?.length) {
+      nodes.push(
+        h('div', { class: 'sav-alerts' }, [
+          h('div', { class: 'sav-reasons-title', text: 'Attention' }),
+          h('ul', {}, decision.alerts.map((a) => h('li', { text: a }))),
+        ]),
+      );
+    }
+
     if (decision.reasons?.length) {
       nodes.push(
         h('div', { class: 'sav-reasons' }, [
           h('div', {
             class: 'sav-reasons-title',
-            text:
-              decision.action === 'escalate'
+            text: decision.playbook
+              ? 'Ce que l\'outil a compris'
+              : decision.action === 'escalate'
                 ? 'Motifs d\'escalade'
                 : 'Pourquoi cette réponse n\'est pas envoyée seule',
           }),
@@ -200,7 +218,7 @@
     if (decision.missingInformation?.length) {
       nodes.push(
         h('div', { class: 'sav-missing' }, [
-          h('div', { class: 'sav-reasons-title', text: 'Informations à récupérer' }),
+          h('div', { class: 'sav-reasons-title', text: decision.playbook ? 'Avant d\'envoyer' : 'Informations à récupérer' }),
           h(
             'ul',
             {},
@@ -228,10 +246,24 @@
     els.textarea.value = initialText;
     const gapNote = h('div', { class: 'sav-gap-note' });
 
+    // Relecture : formules a eviter et fautes frequentes, signalees pendant la
+    // saisie. Ce sont des avertissements, la decision reste au salarie.
+    const lintNote = h('ul', { class: 'sav-lint' });
+    const lintRules = (decision.lint || []).flatMap((rule) => {
+      try {
+        return [{ test: new RegExp(rule.source, rule.flags), message: rule.message }];
+      } catch {
+        return [];
+      }
+    });
+    const condNote = h('div', { class: 'sav-cond-note' });
     const refreshGaps = () => {
       const gaps = [...els.textarea.value.matchAll(/\[([^\[\]\n]{1,60}) \?\]/g)].map((m) => m[1]);
       gapNote.textContent = gaps.length ? `À compléter avant envoi : ${[...new Set(gaps)].join(', ')}` : '';
       gapNote.style.display = gaps.length ? '' : 'none';
+      const warnings = lintRules.filter((rule) => rule.test.test(els.textarea.value)).map((rule) => rule.message);
+      lintNote.replaceChildren(...warnings.map((w) => h('li', { text: w })));
+      lintNote.style.display = warnings.length ? '' : 'none';
     };
     els.textarea.addEventListener('input', refreshGaps);
 
@@ -257,6 +289,9 @@
         els.textarea.value = chosen.text;
         current.id = chosen.id;
         current.original = chosen.text;
+        // Message choisi a la main : rappeler ce qu'il suppose verifie.
+        condNote.textContent = chosen.condition ? `À vérifier pour ce message : ${chosen.condition}` : '';
+        condNote.style.display = chosen.condition ? '' : 'none';
         refreshGaps();
       });
       nodes.push(
@@ -267,7 +302,8 @@
       );
     }
 
-    nodes.push(els.textarea, gapNote);
+    condNote.style.display = 'none';
+    nodes.push(condNote, els.textarea, gapNote, lintNote);
     const send = () => handlers.onSend?.(els.textarea.value, current.original, current.id);
 
     if (decision.action === 'auto_send' && decision.autoSendDelayMs > 0) {
@@ -321,6 +357,16 @@
           }),
         ]),
       );
+      // Suivi du dossier : traite sans passer par l'outil, ou a faire valider.
+      if (handlers.onMark) {
+        nodes.push(
+          h('div', { class: 'sav-mark-row' }, [
+            h('span', { class: 'sav-muted', text: 'Dossier :' }),
+            h('button', { class: 'sav-link', text: 'marquer traité', onclick: () => handlers.onMark('traite') }),
+            h('button', { class: 'sav-link', text: 'passer au responsable (N+1)', onclick: () => handlers.onMark('n1') }),
+          ]),
+        );
+      }
     }
 
     refreshGaps();
@@ -488,39 +534,84 @@
     return `depuis ${item.days} jour${item.days > 1 ? 's' : ''}`;
   }
 
-  function followSection(title, items, describe, onOpen, limit = 40) {
-    if (!items.length) return [];
-    return [
-      h('div', { class: 'sav-reasons-title', text: `${title} (${items.length})` }),
-      h(
-        'ul',
-        { class: 'sav-follow' },
-        items.slice(0, limit).map((item) =>
-          h('li', { class: item.days > 7 ? 'sav-follow-cold' : '' }, [
-            h('span', { class: 'sav-follow-name', text: item.name }),
-            h('span', { class: 'sav-follow-state', text: describe(item) }),
-            h('button', { class: 'sav-link', text: 'Ouvrir', onclick: () => onOpen(item) }),
-          ]),
-        ),
-      ),
-      items.length > limit ? h('p', { class: 'sav-muted', text: `… et ${items.length - limit} autres, plus récents.` }) : null,
-    ];
+  const FOLLOW_TABS = [
+    ['todo', 'À traiter'],
+    ['n1', 'Responsable (N+1)'],
+    ['done', 'Traités'],
+  ];
+  let followTab = 'todo';
+
+  /** Dans quel onglet range-t-on cette conversation ? */
+  function followTabOf(item) {
+    if (item.mark?.state === 'n1') return 'n1';
+    // Un dossier marque traite redevient a traiter si le client a reecrit.
+    if (item.mark?.state === 'traite' && !item.mark.stale && (item.kind !== 'unread' || item.mark.keyed)) return 'done';
+    if (item.resume || ['unread', 'unanswered', 'check'].includes(item.kind)) return 'todo';
+    return item.kind === 'awaiting_customer' ? 'waiting' : 'none';
+  }
+
+  function followLine(item) {
+    if (item.kind === 'unread') return `non lue, ${waitText(item)}`;
+    if (item.kind === 'unanswered') return `sans réponse ${waitText(item)}`;
+    if (item.kind === 'check') return 'répondu, mais le client avait relancé : à vérifier';
+    if (item.kind === 'awaiting_customer') return `vous attendez sa réponse ${waitText(item)}`;
+    if (item.kind === 'unknown') return 'a bougé depuis la dernière collecte';
+    return 'répondu';
+  }
+
+  function followItem(item, tab, handlers) {
+    const lines = [h('span', { class: 'sav-follow-name', text: item.name })];
+    if (item.resume) {
+      lines.push(
+        h('span', { class: 'sav-follow-subject', text: `Priorité ${item.resume.priorite} · ${item.resume.sujet}` }),
+        h('span', { class: 'sav-follow-state', text: item.resume.raison }),
+      );
+      if (item.resume.verification) lines.push(h('span', { class: 'sav-follow-check', text: `À vérifier : ${item.resume.verification}` }));
+    }
+    if (item.blocked?.date_limite_whatnot) {
+      lines.push(h('span', { class: 'sav-follow-check', text: `Limite Whatnot : ${item.blocked.date_limite_whatnot}` }));
+    }
+    lines.push(h('span', { class: 'sav-follow-state', text: followLine(item) + (item.mark?.stale ? ' — le client a réécrit depuis' : '') }));
+
+    const actions = [h('button', { class: 'sav-link', text: 'Ouvrir', onclick: () => handlers.onOpen(item) })];
+    if (item.resume && tab !== 'done') {
+      actions.push(h('button', { class: 'sav-link', text: 'Préparer la réponse', onclick: () => handlers.onPrepare(item) }));
+    }
+    if (tab === 'todo' || tab === 'waiting') {
+      actions.push(
+        h('button', { class: 'sav-link', text: 'Traité', onclick: () => handlers.onMark(item, 'traite') }),
+        h('button', { class: 'sav-link', text: 'N+1', title: 'À faire valider par le responsable', onclick: () => handlers.onMark(item, 'n1') }),
+      );
+    } else if (tab === 'n1') {
+      actions.push(
+        h('button', { class: 'sav-link', text: 'Traité', onclick: () => handlers.onMark(item, 'traite') }),
+        h('button', { class: 'sav-link', text: 'Remettre à traiter', onclick: () => handlers.onMark(item, 'a_traiter') }),
+      );
+    } else {
+      actions.push(h('button', { class: 'sav-link', text: 'Remettre à traiter', onclick: () => handlers.onMark(item, 'a_traiter') }));
+    }
+    const urgent = item.resume?.priorite === 1 || item.days > 7;
+    return h('li', { class: urgent && tab !== 'done' ? 'sav-follow-cold' : '' }, [
+      h('div', { class: 'sav-follow-text' }, lines),
+      h('div', { class: 'sav-follow-actions' }, actions),
+    ]);
   }
 
   /**
-   * Suivi des dossiers : qui attend une reponse, et depuis quand. Les noms
-   * viennent de la liste affichee par Whatnot ; ils ne sont pas enregistres.
+   * Onglet « Traiter » : ce qui attend une reponse, ce qui attend le
+   * responsable, ce qui est fait. Les noms viennent de la liste affichee par
+   * Whatnot ; ils ne sont pas enregistres.
    * @param {object} view
    * @param {'running'|'done'|'unavailable'} view.phase
    * @param {number} [view.seen]
-   * @param {object} [view.result] { toHandle[], awaitingCustomer[], closed, notCollected, seen, reason }
-   * @param {{onStop?: Function, onRefresh?: Function, onOpen?: Function, onHistory?: Function}} handlers
+   * @param {object} [view.result] { rows[], seen, reason, missingCases }
+   * @param {object} handlers onStop, onRefresh, onOpen, onPrepare, onMark, onHistory
    */
   function renderFollowUp(view, handlers = {}) {
     clearCountdown();
-    const nodes = [h('div', { class: 'sav-reasons-title', text: 'Suivi des dossiers' })];
+    const nodes = [h('div', { class: 'sav-reasons-title', text: 'Traiter' })];
     if (view.phase === 'unavailable') {
-      nodes.push(h('p', { class: 'sav-ko', text: view.error || 'Suivi indisponible sur cette page.' }));
+      nodes.push(h('p', { class: 'sav-ko', text: view.error || 'Indisponible sur cette page.' }));
     } else if (view.phase === 'running') {
       nodes.push(
         h('p', { text: 'Parcours de la liste des conversations… Aucune n\'est ouverte.' }),
@@ -529,38 +620,72 @@
       );
     } else {
       const r = view.result;
-      const cold = r.toHandle.filter((item) => item.days > 7).length;
+      const groups = { todo: [], n1: [], done: [], waiting: [], none: [] };
+      for (const item of r.rows) groups[followTabOf(item)].push(item);
+      // Les dossiers des consignes d'abord, par priorite ; puis les plus anciens.
+      const order = (a, b) =>
+        (a.resume?.priorite ?? 9) - (b.resume?.priorite ?? 9) || (b.days ?? -1) - (a.days ?? -1);
+      for (const list of Object.values(groups)) list.sort(order);
+
+      nodes.push(
+        h(
+          'div',
+          { class: 'sav-tabs' },
+          FOLLOW_TABS.map(([key, label]) =>
+            h('button', {
+              class: `sav-tab${followTab === key ? ' sav-tab-on' : ''}`,
+              text: `${label} (${groups[key].length})`,
+              onclick: () => {
+                followTab = key;
+                renderFollowUp(view, handlers);
+              },
+            }),
+          ),
+        ),
+      );
+
+      const list = groups[followTab];
+      const limit = 60;
+      if (followTab === 'todo') {
+        const cold = list.filter((item) => item.days > 7).length;
+        nodes.push(
+          h('p', {
+            class: list.length ? (cold ? 'sav-ko' : '') : 'sav-ok',
+            text: list.length
+              ? `${list.length} conversation(s) à traiter${cold ? `, dont ${cold} en attente depuis plus de 7 jours` : ''}.`
+              : 'Rien à traiter.',
+          }),
+        );
+      } else if (!list.length) {
+        nodes.push(h('p', { class: 'sav-muted', text: followTab === 'n1' ? 'Aucun dossier en attente du responsable.' : 'Aucun dossier marqué traité.' }));
+      }
+      if (list.length) {
+        nodes.push(h('ul', { class: 'sav-follow' }, list.slice(0, limit).map((item) => followItem(item, followTab, handlers))));
+        if (list.length > limit) nodes.push(h('p', { class: 'sav-muted', text: `… et ${list.length - limit} autres.` }));
+      }
+      if (followTab === 'todo' && groups.waiting.length) {
+        nodes.push(
+          h('details', { class: 'sav-follow-more' }, [
+            h('summary', { text: `En attente du client (${groups.waiting.length})` }),
+            h('ul', { class: 'sav-follow' }, groups.waiting.slice(0, 30).map((item) => followItem(item, 'waiting', handlers))),
+          ]),
+        );
+      }
+
+      const unknown = r.rows.filter((item) => item.kind === 'unknown' && !item.resume && !item.mark).length;
       nodes.push(
         h('p', {
-          class: r.toHandle.length ? (cold ? 'sav-ko' : '') : 'sav-ok',
-          text: r.toHandle.length
-            ? `${r.toHandle.length} conversation(s) attendent une réponse${cold ? `, dont ${cold} depuis plus de 7 jours` : ''}.`
-            : 'Aucune conversation n\'attend de réponse.',
-        }),
-        ...followSection(
-          'À traiter',
-          r.toHandle,
-          (item) => (item.kind === 'unread' ? `non lue, ${waitText(item)}` : `sans réponse ${waitText(item)}`),
-          handlers.onOpen,
-        ),
-        ...followSection(
-          'En attente du client',
-          r.awaitingCustomer,
-          (item) => `vous avez demandé une pièce ou une précision, ${waitText(item)}`,
-          handlers.onOpen,
-          20,
-        ),
-        h('p', {
           class: 'sav-muted',
-          text: `${r.seen} conversation(s) parcourues${r.reason === 'stopped' ? ' (parcours arrêté)' : r.reason === 'horizon' ? ' (3 derniers mois)' : r.reason === 'max' ? ' (les plus récentes)' : ''} · ${r.closed} closes.`,
+          text: `${r.seen} conversation(s) parcourues${r.reason === 'stopped' ? ' (parcours arrêté)' : r.reason === 'horizon' ? ' (3 derniers mois)' : r.reason === 'max' ? ' (les plus récentes)' : ''}.`,
         }),
-        r.notCollected
+        unknown
           ? h('p', { class: 'sav-muted' }, [
-              h('span', {
-                text: `${r.notCollected} conversation(s) lues ne sont pas dans l'historique, ou ont changé depuis : leur état n'est pas connu. `,
-              }),
+              h('span', { text: `${unknown} conversation(s) lues ne sont pas dans l'historique, ou ont changé depuis : leur état n'est pas connu. ` }),
               h('button', { class: 'sav-link', text: 'Mettre à jour l\'historique', onclick: handlers.onHistory }),
             ])
+          : null,
+        r.missingCases
+          ? h('p', { class: 'sav-muted', text: `${r.missingCases} dossier(s) des consignes n'ont pas été retrouvés dans la liste (conversation trop ancienne, ou pas encore collectée sur ce poste).` })
           : null,
         h('p', { class: 'sav-muted', text: 'Les pseudos sont lus sur cette page : ils ne sont enregistrés nulle part.' }),
         h('div', { class: 'sav-actions' }, [

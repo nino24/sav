@@ -90,7 +90,10 @@ test('messages : les separateurs datent les bulles qui suivent et disparaissent'
     NOW,
   );
   assert.equal(messages.length, 4);
-  assert.equal(messages[0].at, null, 'avant tout separateur : pas de date');
+  // Avant tout separateur : au plus tard le jour du message qui suit.
+  assert.equal(messages[0].at.slice(0, 10), '2026-10-12');
+  assert.equal(messages[0].approx, true);
+  assert.equal(messages[1].approx, undefined);
   assert.equal(messages[1].at.slice(0, 10), '2026-10-12');
   assert.equal(messages[1].text, 'Toujours rien…');
   assert.equal(messages[2].author, 'shop');
@@ -652,8 +655,9 @@ test('fil sans aucun separateur lisible : la liste date le dernier message', () 
     { author: 'shop', text: 'Réponse' },
   ];
   const out = datedMessages(rows, NOW, { listAgeMs: 3 * 86400000, unparsed });
-  assert.equal(out[0].at, null);
   assert.equal(Date.parse(out[1].at), NOW - 3 * 86400000);
+  assert.equal(out[0].at, out[1].at, 'date reprise du message suivant');
+  assert.equal(out[0].approx, true);
   assert.deepEqual(unparsed, ['Xxxxxxxx xxxxxxxx'], 'la forme est relevee, pas le texte');
 });
 
@@ -690,4 +694,20 @@ test('stockage : anciennete de la liste et formes non reconnues', async () => {
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
+});
+
+test('doublons : meme auteur, meme texte, meme jour ne comptent qu\'une fois', () => {
+  const out = datedMessages(
+    [
+      { kind: 'date', text: '12 oct. 2026' },
+      { kind: 'message', author: 'customer', text: 'Bonjour ?' },
+      { kind: 'message', author: 'customer', text: 'Bonjour ?' },
+      { kind: 'message', author: 'customer', text: '[photo]' },
+      { kind: 'message', author: 'customer', text: '[photo]' },
+      { kind: 'date', text: '13 oct. 2026' },
+      { kind: 'message', author: 'customer', text: 'Bonjour ?' },
+    ],
+    NOW,
+  );
+  assert.deepEqual(out.map((m) => m.text), ['Bonjour ?', '[photo]', '[photo]', 'Bonjour ?']);
 });

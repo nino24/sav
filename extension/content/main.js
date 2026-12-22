@@ -75,9 +75,11 @@
       panel.setKillSwitch(config.data.killSwitch);
       const mode = config.data.killSwitch
         ? 'coupe-circuit actif'
-        : config.data.autoSendEnabled
-          ? 'envoi auto actif'
-          : 'brouillons seulement';
+        : config.data.consignes
+          ? 'consignes chargées, brouillons seulement'
+          : config.data.autoSendEnabled
+            ? 'envoi auto actif'
+            : 'brouillons seulement';
       panel.setStatus(config.data.killSwitch ? 'warn' : 'ok', `Relais connecté — ${mode}`);
     } else {
       panel.setStatus('warn', `Relais connecté, configuration illisible (${config.error})`);
@@ -189,10 +191,32 @@
       return;
     }
 
-    const decision = res.data;
+    // Rien a repondre (partage de live, dernier mot a la boutique).
+    if (res.data.action === 'ignore') {
+      state.decision = null;
+      if (manual) panel.renderMessage((res.data.reasons || []).join(' ') || 'Rien à répondre.', 'muted');
+      return;
+    }
+    presentDecision(res.data, current);
+  }
+
+  /** Affiche une decision du relais et branche ses actions. */
+  function presentDecision(decision, current) {
     state.decision = decision;
+    // Le fil tel qu'il est maintenant sert de reference : la veille ne doit
+    // pas prendre le dernier message de la boutique, deja la quand on reprend
+    // un dossier, pour une reponse qu'un salarie viendrait d'envoyer a la main.
+    const shown = adapter.readThread();
+    if (shown?.messages.length) state.lastSignature = signatureOf(shown);
 
     panel.renderDecision(decision, {
+      onMark: async (mark) => {
+        const done = await markThread(current.customerName, mark);
+        if (!done) return;
+        reportOutcome(decision.decisionId, 'cancelled', current.threadId);
+        state.decision = null;
+        panel.renderMessage(mark === 'n1' ? 'Dossier passé au responsable (N+1).' : 'Dossier marqué traité.', 'ok');
+      },
       onSend: (text, original, replyId) =>
         performSend(decision, text, original, current.threadId, replyId),
       onCancel: ({ keepPanel = false } = {}) => {
@@ -306,6 +330,25 @@
     );
     state.decision = null;
     refreshStatus();
+    // Une reponse envoyee vaut « traite » ; la ligne de la liste est relue une
+    // fois redessinee, pour reperer plus tard un nouveau message du client.
+    const title = adapter.readThread()?.customerName;
+    if (title) setTimeout(() => markThread(title, 'traite', { quiet: true }), 1800);
+  }
+
+  /**
+   * Marque une conversation : « traite », « n1 » (a faire valider par le
+   * responsable) ou « a_traiter ». Le relais n'en garde que l'empreinte.
+   */
+  async function markThread(name, mark, { key, quiet = false } = {}) {
+    if (!name) {
+      if (!quiet) panel.flash('Nom du client introuvable');
+      return false;
+    }
+    const row = adapter.listThreads().find((item) => item.name && item.name.toLowerCase() === String(name).toLowerCase());
+    const res = await call('followMark', { name, key: key || row?.key || '', state: mark });
+    if (!res.ok && !quiet) panel.flash(`Échec : ${res.error}`);
+    return res.ok;
   }
 
   function reportOutcome(decisionId, status, threadId, extra = {}) {
@@ -339,6 +382,7 @@
     panel.renderFollowUp({ phase: 'running', seen: 0 }, handlers);
 
     const seen = new Map();
+    let consignesLoaded = false;
     let reason = 'end_of_list';
     let error = '';
     try {
@@ -361,9 +405,10 @@
             error = `Relais injoignable : ${res.error}`;
             break;
           }
+          consignesLoaded = Boolean(res.data.consignes);
           fresh.forEach((row, index) => {
             const info = res.data.rows[index] || {};
-            seen.set(row.name, { name: row.name, unread: row.unread, ageText: row.age, position, ...info });
+            seen.set(row.name, { name: row.name, key: row.key, unread: row.unread, ageText: row.age, position, ...info });
             oldStreak = info.listDays !== null && info.listDays > FOLLOW_HORIZON_DAYS ? oldStreak + 1 : 0;
           });
           panel.renderFollowUp({ phase: 'running', seen: seen.size }, handlers);
@@ -390,33 +435,51 @@
       return;
     }
 
-    const oldestFirst = (a, b) => (b.days ?? -1) - (a.days ?? -1);
-    const toHandle = [];
-    const awaitingCustomer = [];
-    let closed = 0;
-    let notCollected = 0;
-    for (const row of seen.values()) {
-      if (row.unread) toHandle.push({ ...row, kind: 'unread', days: row.listDays });
-      else if (!row.known || !row.unchanged) notCollected += 1;
-      else if (row.status === 'awaiting_shop') toHandle.push({ ...row, kind: 'unanswered', days: row.ageDays });
-      else if (row.status === 'awaiting_customer') awaitingCustomer.push({ ...row, days: row.ageDays });
-      else closed += 1;
+    const rows = [...seen.values()].map((row) => {
+      let kind = 'closed';
+      if (row.unread) kind = 'unread';
+      else if (!row.known || !row.unchanged) kind = 'unknown';
+      else if (row.status === 'awaiting_shop') kind = 'unanswered';
+      else if (row.status === 'awaiting_customer') kind = 'awaiting_customer';
+      else if (row.check) kind = 'check';
+      return { ...row, kind, days: kind === 'unread' || kind === 'unknown' ? row.listDays : row.ageDays };
+    });
+    const view = { phase: 'done', result: { rows, seen: seen.size, reason, missingCases: 0 } };
+    if (consignesLoaded) {
+      const res = await call('consignes');
+      if (res.ok && res.data.loaded) {
+        const found = new Set(rows.filter((row) => row.resume).map((row) => row.ref));
+        view.result.missingCases = (res.data.caseList || []).filter((c) => !found.has(c.conversation) && c.mark !== 'traite').length;
+      }
     }
-    panel.renderFollowUp(
-      {
-        phase: 'done',
-        result: { toHandle: toHandle.sort(oldestFirst), awaitingCustomer: awaitingCustomer.sort(oldestFirst), closed, notCollected, seen: seen.size, reason },
+    const actions = {
+      onRefresh: showFollowUp,
+      onHistory: showHistory,
+      onOpen: (item) => openFromList(item),
+      onPrepare: async (item) => {
+        if (!(await openFromList(item))) return;
+        const current = adapter.readThread();
+        const res = await call('consignesCase', { name: item.name, key: item.key, age: item.ageText });
+        if (!res.ok) {
+          panel.flash(res.error || 'Dossier introuvable');
+          return;
+        }
+        presentDecision(res.data, { threadId: current?.threadId || `name:${item.name}`, customerName: item.name });
       },
-      {
-        onRefresh: showFollowUp,
-        onHistory: showHistory,
-        onOpen: async (item) => {
-          panel.flash(`Ouverture de ${item.name}…`);
-          const opened = await adapter.openThreadByName(item.name, { position: item.position });
-          if (!opened) panel.flash('Conversation introuvable dans la liste : actualisez le suivi');
-        },
+      onMark: async (item, mark) => {
+        if (!(await markThread(item.name, mark, { key: item.key }))) return;
+        item.mark = mark === 'a_traiter' ? null : { state: mark, stale: false, keyed: true };
+        panel.renderFollowUp(view, actions);
       },
-    );
+    };
+    panel.renderFollowUp(view, actions);
+  }
+
+  async function openFromList(item) {
+    panel.flash(`Ouverture de ${item.name}…`);
+    const opened = await adapter.openThreadByName(item.name, { position: item.position });
+    if (!opened) panel.flash('Conversation introuvable dans la liste : actualisez');
+    return opened;
   }
 
   // ------------------------------------------------- rapport de structure

@@ -587,6 +587,95 @@ Seuls des textes déjà nettoyés sont transmis au modèle.
 Rien n'est activé automatiquement, et l'analyse ne modifie ni la bibliothèque ni la
 liste des demandes envoyables seules.
 
+## Les consignes de la boutique (`sav-messages.json`)
+
+Le circuit de travail tient en cinq temps :
+
+1. **collecter** les conversations (panneau, « Historique ») ;
+2. **exporter** le CSV (options, « Suivi et export ») et le donner à Claude dans une
+   conversation ;
+3. Claude en tire vos **messages types**, vos **règles** et la liste des **dossiers à
+   reprendre**, dans un fichier `sav-messages.json` ;
+4. ce fichier **revient dans l'extension** : options, rubrique « Consignes de la
+   boutique », bouton **Importer** ;
+5. chaque réponse est **validée à la main** dans le panneau.
+
+Le fichier n'est pas dans le dépôt : il est rangé dans `data/consignes.json`, sur votre
+poste. Un nouvel import remplace le précédent en entier ; « Retirer les consignes »
+revient aux réponses enregistrées.
+
+### Ce que le fichier contient
+
+| Rubrique | Contenu |
+|---|---|
+| `messages` | vos messages : `id`, `categorie`, `quand`, `condition` (ce qui doit être vrai pour l'envoyer), `mode` (`auto`, `brouillon`, `humain`), `texte` avec des `{variables}` |
+| `defauts_connus` | produits dont le défaut a déjà été signalé |
+| `clients_a_reprendre` | dossiers à rouvrir : priorité, référence de la conversation, sujet, raison, vérification à faire, réponse préparée |
+| `colis_bloques_…` | colis en souffrance, avec la date limite Whatnot |
+| `adresse`, `mode_global` | tutoiement ou vouvoiement ; `brouillon` tant que rien ne part seul |
+
+Variables remplies par l'outil : `{salut}` (« Bonjour Julie ! », « Bonsoir ! » après
+18 h, sans prénom s'il n'est pas lisible dans le pseudo), `{date_live}`, `{transporteur}`,
+`{etat_suivi}`, `{date_limite}`, `{date_limite_whatnot}`, `{numero_commande}`,
+`{numero_article}`, `{produit}`, `{montant}`. Les autres (`{codes}`, `{date_retour}`,
+`[JOUR]`, `[HEURE]`…) restent des trous `[… ?]` à compléter : **un texte à trous ne
+part pas**.
+
+### Comment un message est choisi
+
+Tant que des consignes sont chargées, **tout est proposé en brouillon** : le mode `auto`
+d'un message dit seulement qu'il est simple, `humain` qu'une personne doit vérifier et
+décider. Dans l'ordre :
+
+1. un partage de live ou un message vide est ignoré ;
+2. tous les messages du client depuis votre dernière réponse sont lus ensemble ; s'il
+   pose deux questions, le brouillon répond aux deux ;
+3. colère, menace, santé, usurpation : une personne ;
+4. pour une question d'expédition, **la commande et le suivi sont lus d'abord** ;
+5. la `condition` du message est rappelée dans le panneau (« À vérifier »), les variables
+   sont remplies, ce qui manque est listé.
+
+L'expédition suit l'état réel du colis dans l'API Whatnot :
+
+| Situation | Message |
+|---|---|
+| Étiquette créée, commande de moins de 5 jours | `exp_preparation` |
+| Colis pris en charge, Colissimo | `exp_parti_colissimo` |
+| Colis pris en charge, Mondial Relay | `exp_parti_mondial` |
+| Commande de 5 à 10 jours sans départ constaté | aucun message : une personne vérifie à l'entrepôt |
+| Plus de 10 jours, ou deuxième relance | `exp_bloque`, une personne |
+| Le client dit que le transporteur n'a pas le colis | `exp_transporteur_dit_non_recu`, une personne |
+| Aucune commande rattachée au client | aucun message sur le suivi |
+
+Une **étiquette créée n'est pas un départ** : Whatnot donne un numéro de suivi dès la
+création de l'étiquette, l'outil attend que le transporteur ait pris le colis en charge
+avant de proposer « parti ». Un message déjà envoyé dans le fil n'est pas proposé une
+seconde fois. La **date limite Whatnot** est la plus proche de « achat + 30 jours » et
+« livraison + 14 jours » : le panneau alerte à 5 jours de l'échéance et quand elle est
+passée.
+
+Avec une clé Anthropic, le modèle choisit le message parmi les vôtres et rédige un
+brouillon libre en complément ; les règles ci-dessus passent devant son choix (il ne peut
+pas faire dire « parti » à un colis qui ne l'est pas). **Sans clé, ou si le modèle ne
+répond pas, le choix se fait par mots-clés** : le panneau le dit, et le journal garde la
+cause (`llm_cle_absente`, `llm_cle_refusee`, `llm_credit_epuise`, `llm_quota`,
+`llm_delai`, `llm_reseau`, `llm_refus_modele`).
+
+Pendant la saisie, le panneau signale les formules à éviter (« vois avec Whatnot » sans
+le chemin, « bjr », promesse de remboursement, « comme déjà dit »…) et quelques fautes
+fréquentes. Ce sont des avertissements : la décision reste à la personne qui envoie.
+
+### Les dossiers à reprendre
+
+Ils apparaissent en tête de l'onglet **Traiter** du panneau (voir ci-dessous), avec le
+pseudo retrouvé en direct, le sujet, la raison, **ce qu'il faut vérifier** et la date
+limite Whatnot. **Préparer la réponse** ouvre la conversation et place la réponse du
+fichier en brouillon. Rien n'est envoyé en masse, ni sans validation : un dossier a pu
+bouger depuis l'export, et le panneau le signale quand c'est le cas.
+
+Les références du fichier sont celles de **votre** historique : elles ne se retrouvent
+que sur un poste dont le relais a collecté ces conversations.
+
 ## Suivi des dossiers et exports CSV
 
 L'historique collecté sert aussi à voir **où en sont vos dossiers** et à **sortir les
@@ -599,19 +688,37 @@ Chaque conversation reçoit un état, calculé sans modèle :
 
 | État | Règle |
 |---|---|
-| **En attente de la boutique** | le client a écrit en dernier — sauf simple « merci » après une réponse |
+| **En attente de la boutique** | le client a écrit en dernier — sauf simple « merci » après une réponse, et sauf partage de live |
 | **En attente du client** | votre dernier message lui demandait quelque chose (question, bordereau, photo) |
-| **Clos** | réponse donnée sans rien demander, ou remerciement du client |
+| **Répondu, à vérifier** | vous avez répondu, mais le client avait relancé au moins deux fois, ou a reçu deux fois le même texte |
+| **Répondu** | réponse donnée sans rien demander, pas de retour du client |
+| **Clos** | le client a remercié ou confirmé la réception |
+
+Les partages de live (carte « vendeur • date • heure », lien vers un live) et les
+messages vides ne comptent ni comme une demande ni comme une relance. Un message sans
+date lisible prend celle du message daté suivant (colonne `date_approx` de l'export), et
+un message lu deux fois n'est gardé qu'une fois.
 
 et une ancienneté : moins d'un jour, 1 à 7 jours, **plus de 7 jours** (le dossier oublié).
 L'attente court depuis le premier message resté sans réponse. La liste des dossiers en
 attente donne, pour chacun, une référence, le dernier message du client et le vôtre.
 
-**Dans le panneau, sur Whatnot — lien « Suivi ».** C'est la vue de travail : l'outil
+**Dans le panneau, sur Whatnot — lien « Traiter ».** C'est la vue de travail : l'outil
 parcourt la liste des conversations **sans en ouvrir aucune** (3 derniers mois, quelques
-secondes) et affiche, pseudo à l'appui, celles qui attendent une réponse — les non lues,
-d'après la liste elle-même, et les lues restées sans réponse, d'après l'historique —
-puis celles où vous attendez le client. **Ouvrir** amène à la conversation. Les pseudos
+secondes) et range chacune, pseudo à l'appui, dans un de trois onglets :
+
+| Onglet | Ce qu'on y trouve |
+|---|---|
+| **À traiter** | les dossiers « à reprendre » des consignes (par priorité), les non lues, les lues restées sans réponse, les « répondu, à vérifier » ; en repli, celles où vous attendez le client |
+| **Responsable (N+1)** | ce qu'un salarié a passé au responsable pour décision |
+| **Traités** | ce qui a été marqué traité, ou répondu depuis le panneau |
+
+Sur chaque ligne : **Ouvrir** amène à la conversation, **Traité** et **N+1** la changent
+d'onglet, **Remettre à traiter** annule. Une réponse envoyée depuis le panneau marque le
+dossier traité toute seule. Si le client réécrit ensuite, la ligne de la liste change :
+un dossier traité **revient dans « À traiter »**, un dossier N+1 y reste avec la mention
+« le client a réécrit depuis ». Ces états vivent dans `data/suivi.json`, désignés par
+empreinte, et se partagent donc entre les postes qui utilisent le même relais. Les pseudos
 sont lus sur la page au moment du parcours : le relais s'en sert pour retrouver une
 empreinte, et ne les écrit ni dans l'historique ni dans le journal. Une conversation lue
 qui a bougé depuis la dernière collecte n'a pas d'état connu : le panneau en donne le
@@ -822,8 +929,11 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `POST /v1/history` | enregistre une conversation lue par le collecteur (nettoyée avant écriture) |
 | `POST /v1/history/reset` | efface l'historique collecté |
 | `POST /v1/history/unread` | anciennetés des conversations non lues croisées par la collecte |
-| `POST /v1/followup/lookup` | état de lignes de la liste lues en direct (rien n'est écrit) |
-| `GET /v1/followup` | suivi des dossiers : en attente de la boutique, du client, clos |
+| `POST /v1/followup/lookup` | état de lignes de la liste lues en direct (rien n'est écrit) : suivi, marque, dossier à reprendre |
+| `POST /v1/followup/mark` | marque une conversation `traite`, `n1` ou `a_traiter` (`{name, key, state}`) |
+| `GET /v1/consignes` · `POST /v1/consignes` · `POST /v1/consignes/reset` | consignes de la boutique : état, import (`{content}`), retrait |
+| `POST /v1/consignes/case` | prépare en brouillon la réponse d'un dossier à reprendre (`{name, key}`) |
+| `GET /v1/followup` | suivi des dossiers : en attente de la boutique, du client, à vérifier, répondus, clos |
 | `GET /v1/export?what=conversations\|replies` | export CSV de l'historique ou du journal des réponses |
 | `POST /v1/history/known` | pour des lignes de la liste des conversations : déjà collectées ou non, et date du dernier message |
 | `POST /v1/history/preview` | lit une conversation sans l'enregistrer (essai avant collecte) |

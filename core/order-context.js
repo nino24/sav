@@ -105,7 +105,8 @@ export function fulfillmentOf(order, shipment) {
   if (/deliver/i.test(shipment?.status || '') || /deliver/i.test(order?.status || '')) {
     return FULFILLMENT.DELIVERED;
   }
-  if (shipment?.trackingCode) return FULFILLMENT.SHIPPED;
+  // Une etiquette creee porte deja un numero de suivi : ce n'est pas un depart.
+  if (shipment?.trackingCode && !/label|created|pre_transit/i.test(shipment.status || '')) return FULFILLMENT.SHIPPED;
   return FULFILLMENT.PENDING;
 }
 
@@ -163,6 +164,10 @@ export function buildOrderContext({ order, items = [], shipments = [], siblingOr
     totalAmount: order.totalAmount,
     currency: order.currency,
     createdAt: order.createdAt,
+    showId: order.showId || null,
+    // Depart constate par le transporteur, et date de livraison annoncee.
+    departed: false,
+    deliveredAt: '',
     cancelledAt: order.cancelledAt,
     items: titles.join(', '),
     itemTitles: items.map((i) => i.title).filter(Boolean),
@@ -196,6 +201,8 @@ export function buildOrderContext({ order, items = [], shipments = [], siblingOr
     context.deliveryKind = serviceKind(shipment.service);
     context.deliveryMode = serviceLabel(shipment.service);
     context.requiredActions = shipment.requiredActions;
+    context.departed = /transit|deliver|out_for|available|return/i.test(shipment.status || '');
+    if (/deliver/i.test(shipment.status || '')) context.deliveredAt = shipment.updatedAt || '';
 
     if (shipment.trackingCode) {
       context.trackingNumber = shipment.trackingCode;

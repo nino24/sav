@@ -200,10 +200,16 @@ export class HistoryStore {
       const listKey = this.listKeyOf(row.key);
       const name = String(row.name || '').trim().toLowerCase();
       const thread = (name && this.threads.get(identityKey(`name:${name}`, this.dataDir))) || byList.get(listKey);
-      if (!thread) return { known: false, unchanged: false, status: null, level: null, ageDays: null, listDays };
+      // Empreinte derivee du nom seul : elle sert a retrouver ce que l'equipe a
+      // marque, meme pour une conversation jamais collectee.
+      const nameKey = name ? identityKey(`name:${name}`, this.dataDir) : '';
+      if (!thread) return { known: false, unchanged: false, status: null, level: null, ageDays: null, listDays, threadKey: nameKey, listKey };
       const state = threadStatus(thread.messages, nowMs);
       return {
         known: true,
+        threadKey: thread.threadKey,
+        listKey,
+        check: state.check,
         unchanged: Boolean(listKey) && thread.listKey === listKey,
         status: state.status,
         level: state.level,

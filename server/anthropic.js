@@ -42,8 +42,8 @@ export class RefusalError extends Error {
  * @param {{thread: object, order: object, config: object}} params
  * @returns {Promise<{classification: object, usage: object, model: string}>}
  */
-export async function classify({ thread, order, config }) {
-  const request = buildRequest({ thread, order, config });
+export async function classify({ thread, order, config, playbook = null }) {
+  const request = buildRequest({ thread, order, config, playbook });
   const response = await send(request);
 
   if (response.stop_reason === 'refusal') {

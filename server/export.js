@@ -19,6 +19,7 @@ import { createInterface } from 'node:readline';
 import { scrubMessage } from '../core/history.js';
 import { threadStatus } from '../core/followup.js';
 import { redact } from '../core/redact.js';
+import { isLiveShare } from '../core/playbook.js';
 
 const SEP = ';';
 
@@ -39,6 +40,8 @@ export function toCsv(header, rows) {
 const STATUS_LABELS = {
   awaiting_shop: 'en attente de la boutique',
   awaiting_customer: 'en attente du client',
+  answered: 'répondu, sans retour du client',
+  to_check: 'répondu, à vérifier (client relancé ou même texte envoyé deux fois)',
   closed: 'clos',
 };
 const LEVEL_LABELS = { recent: 'moins d\'un jour', late: '1 à 7 jours', cold: 'plus de 7 jours', unknown: 'date inconnue', closed: '' };
@@ -55,7 +58,11 @@ export const shortId = (key) => String(key || '').slice(0, 8);
  * @param {number} nowMs
  */
 export function conversationsCsv(threads, nowMs) {
-  const header = ['conversation', 'n', 'date', 'auteur', 'texte', 'statut_conversation', 'anciennete', 'jours_attente', 'collecte_le'];
+  const header = [
+    'conversation', 'n', 'date', 'auteur', 'texte', 'statut_conversation', 'anciennete', 'jours_attente', 'collecte_le',
+    // Ajoutees en fin de ligne pour ne pas deplacer les colonnes existantes.
+    'date_approx', 'nature',
+  ];
   const rows = [];
   const ordered = [...threads].sort((a, b) => lastDate(b).localeCompare(lastDate(a)));
   for (const thread of ordered) {
@@ -67,10 +74,12 @@ export function conversationsCsv(threads, nowMs) {
         message.at ? message.at.slice(0, 10) : '',
         message.author === 'shop' ? 'boutique' : 'client',
         message.text,
-        statusLabel(state.status),
+        statusLabel(state.check ? 'to_check' : state.status),
         levelLabel(state.level),
-        state.status === 'closed' || state.ageDays === null ? '' : state.ageDays,
+        state.level === 'closed' || state.ageDays === null ? '' : state.ageDays,
         (thread.harvestedAt || '').slice(0, 10),
+        message.approx ? 'oui' : '',
+        isLiveShare(message.text) ? 'partage de live' : '',
       ]);
     });
   }

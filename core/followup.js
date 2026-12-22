@@ -13,6 +13,8 @@
  * l'historique sont au jour pres : l'anciennete aussi.
  */
 
+import { isNoise, isReceiptThanks } from './playbook.js';
+
 const DAY = 86400000;
 
 const unaccent = (text) =>
@@ -61,35 +63,74 @@ function levelOf(days, staleDays) {
   return days > staleDays ? 'cold' : 'late';
 }
 
+/** Deux fois le meme long message de la boutique dans le fil. */
+function repeatedReply(messages) {
+  const seen = new Set();
+  for (const message of messages) {
+    if (message.author !== 'shop') continue;
+    const flat = unaccent(message.text).replace(/[^a-z]+/g, ' ').trim();
+    if (flat.length < 80) continue;
+    // Le debut suffit : la salutation et les variables changent, pas le corps.
+    const key = flat.split(' ').slice(2, 16).join(' ');
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
 /**
  * Etat d'une conversation.
+ *
+ * Les partages de live et les messages vides ne comptent pas : ils ne sont ni
+ * une demande ni une reponse.
+ *
+ *  - `awaiting_shop`     le client a ecrit en dernier, et ce n'est pas un merci ;
+ *  - `awaiting_customer` la boutique lui a demande quelque chose ;
+ *  - `answered`          la boutique a repondu, le client n'a rien ajoute ;
+ *  - `closed`            le client a remercie ou confirme la reception.
+ *
+ * `check` signale un dossier « repondu » qui n'est peut-etre pas regle : le
+ * client a relance plusieurs fois, ou la boutique lui a envoye deux fois le
+ * meme texte.
+ *
  * @param {{author: string, text: string, at: string|null}[]} messages
  * @param {number} nowMs
  * @param {{staleDays?: number}} [options]
  */
 export function threadStatus(messages = [], nowMs, { staleDays = 7 } = {}) {
-  const last = messages[messages.length - 1];
-  if (!last) return { status: 'closed', level: 'unknown', ageDays: null, since: null };
+  const useful = messages.filter((m) => !isNoise(m));
+  const last = useful[useful.length - 1];
+  if (!last) return { status: 'closed', level: 'closed', ageDays: null, since: null, check: false, relances: 0 };
 
   // Derniere salve : les messages consecutifs du dernier auteur.
-  let start = messages.length - 1;
-  while (start > 0 && messages[start - 1].author === last.author) start -= 1;
-  const run = messages.slice(start);
+  let start = useful.length - 1;
+  while (start > 0 && useful[start - 1].author === last.author) start -= 1;
+  const run = useful.slice(start);
   const since = run.find((m) => m.at)?.at || last.at || null;
   const days = ageDays(since, nowMs);
+
+  // Nombre de fois ou le client a repris la parole apres une reponse.
+  let relances = 0;
+  for (let i = 1; i < useful.length; i += 1) {
+    if (useful[i].author === 'customer' && useful[i - 1].author === 'shop' && !isClosing(useful[i].text) && !isReceiptThanks(useful[i].text)) relances += 1;
+  }
 
   let status;
   if (last.author === 'customer') {
     const answeredBefore = start > 0;
-    status = answeredBefore && run.every((m) => isClosing(m.text)) ? 'closed' : 'awaiting_shop';
+    const thanks = run.every((m) => isClosing(m.text) || isReceiptThanks(m.text));
+    status = answeredBefore && thanks ? 'closed' : 'awaiting_shop';
   } else {
-    status = run.some((m) => asksSomething(m.text)) ? 'awaiting_customer' : 'closed';
+    status = run.some((m) => asksSomething(m.text)) ? 'awaiting_customer' : 'answered';
   }
+  const open = status === 'awaiting_shop' || status === 'awaiting_customer';
   return {
     status,
-    level: status === 'closed' ? 'closed' : levelOf(days, staleDays),
+    level: open ? levelOf(days, staleDays) : 'closed',
     ageDays: days,
     since,
+    check: status === 'answered' && (relances >= 2 || repeatedReply(useful)),
+    relances,
   };
 }
 
@@ -110,6 +151,10 @@ export function followUp(threads = [], nowMs, { staleDays = 7, months = 6, maxCa
   const counts = {
     awaiting_shop: { recent: 0, late: 0, cold: 0, unknown: 0 },
     awaiting_customer: { recent: 0, late: 0, cold: 0, unknown: 0 },
+    // Repondu sans retour du client ; « to_check » : repondu, mais le client
+    // avait relance plusieurs fois ou recu deux fois le meme texte.
+    answered: 0,
+    to_check: 0,
     closed: 0,
     tooOld: 0,
   };
@@ -117,15 +162,18 @@ export function followUp(threads = [], nowMs, { staleDays = 7, months = 6, maxCa
   for (const thread of threads) {
     const messages = thread.messages || [];
     const state = threadStatus(messages, nowMs, { staleDays });
-    if (state.status === 'closed') {
-      counts.closed += 1;
+    if (state.status === 'closed' || (state.status === 'answered' && !state.check)) {
+      counts[state.status] += 1;
       continue;
     }
     if (state.since && Date.parse(state.since) < horizon) {
       counts.tooOld += 1;
       continue;
     }
-    counts[state.status][state.level] += 1;
+    if (state.check) {
+      state.status = 'to_check';
+      counts.to_check += 1;
+    } else counts[state.status][state.level] += 1;
     const lastCustomer = [...messages].reverse().find((m) => m.author === 'customer');
     const lastShop = [...messages].reverse().find((m) => m.author === 'shop');
     cases.push({
@@ -138,7 +186,7 @@ export function followUp(threads = [], nowMs, { staleDays = 7, months = 6, maxCa
     });
   }
   // Les plus anciens dossiers en attente de la boutique d'abord.
-  const rank = { awaiting_shop: 0, awaiting_customer: 1 };
+  const rank = { awaiting_shop: 0, to_check: 1, awaiting_customer: 2 };
   cases.sort((a, b) => rank[a.status] - rank[b.status] || (b.ageDays ?? -1) - (a.ageDays ?? -1));
   return { generatedAt: new Date(nowMs).toISOString(), staleDays, months, threads: threads.length, counts, cases: cases.slice(0, maxCases), truncated: cases.length > maxCases };
 }

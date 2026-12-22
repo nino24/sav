@@ -217,11 +217,53 @@
     <h3 id="proposalsTitle" hidden>Propositions issues de l'historique</h3>
     <div id="proposalList"></div>
 
+    <h2>Consignes de la boutique</h2>
+    <p class="hint">
+      Le fichier <code>sav-messages.json</code> contient vos messages types, vos règles et la liste des
+      dossiers à reprendre. Une fois importé, c'est lui qui sert : pour chaque conversation, l'outil
+      choisit un de vos messages, le remplit avec les données de la commande (transporteur, état du
+      colis, date limite Whatnot) et le propose en <strong>brouillon</strong>. Rien ne part seul. Un
+      nouveau fichier remplace le précédent en entier.
+    </p>
+    <div class="inline">
+      <input type="file" id="consignesFile" accept=".json,application/json" />
+      <button id="consignesImport">Importer</button>
+      <button id="consignesReset" class="secondary" hidden>Retirer les consignes</button>
+      <span id="consignesState"></span>
+    </div>
+    <p id="consignesSummary">Aucune consigne importée.</p>
+    <ul id="consignesProblems" class="hint"></ul>
+    <details id="consignesCasesBox" hidden>
+      <summary>Dossiers à reprendre</summary>
+      <p class="hint">
+        Sans pseudo ici : pour retrouver le client, ouvrez la messagerie Whatnot et cliquez
+        <strong>Traiter</strong> dans le panneau. Les mêmes dossiers y apparaissent avec le nom du client,
+        un bouton pour ouvrir la conversation et un autre pour préparer la réponse.
+      </p>
+      <table id="consignesCases">
+        <thead>
+          <tr><th>P.</th><th>Réf.</th><th>Dernier message</th><th>Sujet</th><th>À vérifier</th><th>Limite Whatnot</th><th>État</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </details>
+    <details id="consignesMessagesBox" hidden>
+      <summary>Messages types</summary>
+      <table id="consignesMessages">
+        <thead>
+          <tr><th>Catégorie</th><th>Quand</th><th>Mode</th><th>Condition</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </details>
+
     <h2>Suivi et export</h2>
     <p class="hint">
       Ce que l'historique collecté dit de vos dossiers : qui attend qui, et depuis quand. Une
       conversation est « en attente de la boutique » quand le client a écrit en dernier (hors simple
-      « merci »), « en attente du client » quand votre dernier message lui demandait quelque chose.
+      « merci » et hors partage de live), « en attente du client » quand votre dernier message lui
+      demandait quelque chose, « à vérifier » quand vous avez répondu mais qu'il avait relancé plusieurs
+      fois ou reçu deux fois le même texte.
       Au-delà de 7 jours, c'est un dossier oublié. Les dates sont au jour près, et le suivi vaut à la
       date de la dernière collecte : relancez-la (panneau, « Historique ») pour le mettre à jour.
     </p>

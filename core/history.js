@@ -261,7 +261,29 @@ export function datedMessages(rows = [], harvestedAtMs = Date.now(), { listAgeMs
   // date le fil quand aucun separateur n'a pu le faire.
   const last = out[out.length - 1];
   if (last && last.at === null && lastAtFromList !== null) last.at = new Date(lastAtFromList).toISOString();
-  return out;
+
+  // Un message place avant le premier separateur lisible n'a pas de date a
+  // lui : il est au plus tard du jour du message date qui le suit. On le lui
+  // donne, marque « approx », plutot que de laisser un vide.
+  let next = null;
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    if (out[i].at) next = out[i].at;
+    else if (next) {
+      out[i].at = next;
+      out[i].approx = true;
+    }
+  }
+
+  // Le meme message lu deux fois (liste redessinee pendant la lecture) : meme
+  // auteur, meme texte, meme jour. Les photos, elles, se comptent.
+  const seen = new Set();
+  return out.filter((message) => {
+    if (/^\[photo\]$/i.test(message.text)) return true;
+    const key = `${message.author}|${(message.at || '').slice(0, 10)}|${message.text}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Retire heures et mentions d'etat collees au texte d'une bulle. */
