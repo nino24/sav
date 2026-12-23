@@ -1066,20 +1066,52 @@
     return false;
   }
 
-  /** Ecrit puis envoie. Verifie que le champ s'est vide (signe d'un envoi reussi). */
-  async function sendReply(value) {
+  /**
+   * Ecrit puis envoie. Verifie que le champ s'est vide (signe d'un envoi reussi).
+   *
+   * `expectThreadId` : la conversation pour laquelle le texte a ete prepare.
+   * Entre l'ecriture et le clic, il s'ecoule un instant (le bouton met un
+   * moment a s'activer) : si une autre conversation a ete ouverte entre-temps,
+   * rien n'est envoye. La verification se fait dans le meme tour d'execution
+   * que le clic, sans attente entre les deux.
+   * @returns {Promise<{ok: boolean, error?: string, wrongThread?: boolean}>}
+   */
+  async function sendReply(value, { expectThreadId = '' } = {}) {
+    const elsewhere = () => Boolean(expectThreadId) && readThread()?.threadId !== expectThreadId;
+    // Comparaison sans les espaces : un champ editable ne rend pas les retours
+    // a la ligne comme un champ de texte.
+    const squash = (content) => String(content ?? '').replace(/\s+/g, '');
+    const needle = squash(value).slice(0, 30);
+    const holdsText = () => {
+      const composer = findComposer();
+      return Boolean(composer) && squash(composer.value ?? text(composer)).includes(needle);
+    };
+    const abandon = () => {
+      // Notre texte ne doit pas rester dans le champ d'une autre conversation.
+      if (holdsText()) fillComposer('');
+      return { ok: false, wrongThread: true, error: 'La conversation affichée a changé pendant l\'envoi' };
+    };
+
+    if (elsewhere()) return { ok: false, wrongThread: true, error: 'La conversation affichée a changé pendant l\'envoi' };
     if (!fillComposer(value)) return { ok: false, error: 'Champ de saisie introuvable' };
     await sleep(150);
     // Un bouton grise tant que le champ est vide met un instant a s'activer.
     const button = findSendButton(findComposer());
     for (let waited = 0; button && isDisabled(button) && waited < 1500; waited += 100) await sleep(100);
+
+    // Dernieres verifications, puis le clic, sans rendre la main entre les deux.
+    if (elsewhere()) return abandon();
+    // Champ reconstruit par la page (changement de conversation, rechargement
+    // partiel) : il ne contient plus notre texte, il n'y a rien a envoyer.
+    if (!holdsText()) return { ok: false, wrongThread: true, composerReset: true, error: 'Le champ de saisie a été réinitialisé avant l\'envoi' };
     if (!submit()) return { ok: false, error: "Bouton d'envoi introuvable" };
+
     await sleep(600);
     const composer = findComposer();
     const emptied = !composer || (composer.value ?? text(composer)).trim() === '';
     return emptied
       ? { ok: true }
-      : { ok: false, error: "Le champ n'a pas ete vide : l'envoi a peut-etre echoue" };
+      : { ok: false, error: 'Whatnot n\'a pas vidé son champ de saisie : le message n\'est sans doute pas parti' };
   }
 
   function sleep(ms) {

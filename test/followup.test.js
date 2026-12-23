@@ -216,3 +216,26 @@ test('etat d\'une ligne de la liste : retrouve par le nom, sans rien ecrire', as
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('apercu de la liste : qui a ecrit en dernier, sans ouvrir la conversation', async () => {
+  const { previewHint } = await import('../core/followup.js');
+  // « Moi : » : la boutique a le dernier mot.
+  assert.equal(previewHint('Moi : Bonjour Bruno, dimanche à 18h !'), 'shop');
+  assert.equal(previewHint('  moi :  ok'), 'shop');
+  assert.equal(previewHint('Vous: bien noté'), 'shop');
+  // Le client attend quelque chose.
+  assert.equal(previewHint('Bonjour, il manque un article dans mon colis'), 'customer');
+  assert.equal(previewHint('Photo'), 'customer');
+  assert.equal(previewHint('Merci mais il manque toujours le jean'), 'customer');
+  assert.equal(previewHint('Merci, vous refaites un live quand ?'), 'customer');
+  // Un mot de la fin ou un partage de live : rien a repondre.
+  assert.equal(previewHint('Merci beaucoup !'), 'closing');
+  assert.equal(previewHint('👍'), 'closing');
+  assert.equal(previewHint('Bien reçu merci'), 'closing');
+  // Un apercu coupe ne prouve rien : dans le doute, on le montre.
+  assert.equal(previewHint('Merci beaucoup…'), 'customer');
+  assert.equal(previewHint('Ok merci...'), 'customer');
+  // Rien a lire : on ne conclut pas.
+  assert.equal(previewHint(''), '');
+  assert.equal(previewHint(null), '');
+});

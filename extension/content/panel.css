@@ -295,6 +295,18 @@
   margin-top: 10px;
 }
 
+/* Barre d'envoi d'une reponse : collee en bas du volet quand le contenu
+   depasse, pour que « Envoyer » ne soit jamais sous l'ecran. */
+.sav-actions-send {
+  position: sticky;
+  bottom: -12px;
+  z-index: 2;
+  margin: 10px -12px 0;
+  padding: 10px 12px 12px;
+  background: var(--sav-bg);
+  box-shadow: 0 -1px 0 var(--sav-line);
+}
+
 .sav-card {
   padding: 12px;
   border-radius: 10px;
@@ -330,23 +342,49 @@
   margin-bottom: 8px;
 }
 
+/* Quatre colonnes egales, libelle puis nombre : rien ne deborde, meme avec
+   des centaines de dossiers. */
 .sav-tab {
-  flex: 1;
-  padding: 6px 6px;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 5px 3px 6px;
   border: 1px solid var(--sav-line);
-  border-radius: 999px;
+  border-radius: 10px;
   background: transparent;
   color: var(--sav-muted) !important;
-  font-size: 12px !important;
   cursor: pointer;
-  white-space: nowrap;
 }
-.sav-tab-on {
+.sav-tab:hover { background: var(--sav-bg-hover); }
+.sav-tab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px !important;
+  line-height: 1.3;
+}
+.sav-tab-count {
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  line-height: 1.15;
+  color: var(--sav-text);
+}
+.sav-tab-zero .sav-tab-count {
+  font-weight: 500 !important;
+  color: var(--sav-muted);
+}
+.sav-tab-on,
+.sav-tab-on:hover {
   background: var(--sav-primary);
   border-color: var(--sav-primary);
   color: var(--sav-primary-text) !important;
-  font-weight: 600 !important;
 }
+.sav-tab-on .sav-tab-label { font-weight: 600 !important; }
+.sav-tab-on .sav-tab-count { color: var(--sav-primary-text); }
 
 .sav-panel ul.sav-follow {
   list-style: none;
@@ -487,7 +525,7 @@
 .sav-textarea {
   display: block;
   width: 100%;
-  min-height: 150px;
+  min-height: 96px;
   resize: vertical;
   line-height: 1.5;
 }

@@ -20,14 +20,15 @@ faire mise en avant, celles qui sont faites cochées.
 
 1. **Mettre l'historique à jour** — la collecte relit les conversations déjà lues (jamais
    les non lues), pour que le suivi parte de la réalité du jour.
-2. **Répondre aux nouveaux messages** — onglet « À traiter ».
+2. **Répondre aux nouveaux messages** — onglet « À traiter » : les conversations non
+   lues, et celles déjà lues où le client a écrit en dernier.
 3. **Reprendre les dossiers préparés** — onglet « À reprendre » : les cas relevés par
    Claude dans l'historique, avec la réponse déjà écrite, l'état du colis lu chez
    Whatnot, et **« Envoyer et suivant »** : un clic par dossier, après relecture.
 4. **Envoyer le rapport au responsable (N+1)** — ce qui a été répondu ou classé dans la
    journée, et les dossiers qui attendent sa décision, chacun avec la réponse proposée.
    Le texte se copie, ou s'ouvre dans un e-mail prérempli ; **l'outil n'envoie aucun
-   e-mail lui-même**.
+   e-mail lui-même**. L'étape se coche quand le rapport est copié ou l'e-mail ouvert.
 
 Une fois par semaine : exporter l'historique (CSV sans pseudo), le faire analyser par
 Claude, réimporter le fichier de consignes. C'est ce qui alimente l'onglet « À
@@ -102,7 +103,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outils en ligne de commande : calibrage des seuils, diagnostic de l'API, analyse de l'historique. |
-| `test/` | 311 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 318 tests, dont un par garde-fou, un faux serveur Whatnot et le relais lancé pour de bon. `npm test` |
 
 ---
 
@@ -629,7 +630,7 @@ liste des demandes envoyables seules.
 
 Le circuit de travail tient en cinq temps :
 
-1. **collecter** les conversations (panneau, bouton « ⋯ », « Collecter l'historique ») ;
+1. **collecter** les conversations (panneau, « Ma journée », étape 1 « Mettre à jour l'historique ») ;
 2. **exporter** le CSV (options, « Suivi et export ») et le donner à Claude dans une
    conversation ;
 3. Claude en tire vos **messages types**, vos **règles** et la liste des **dossiers à
@@ -763,7 +764,8 @@ aucune** (3 derniers mois, quelques secondes) et range chacune, pseudo à l'appu
 
 | Sous-onglet | Ce qu'on y trouve |
 |---|---|
-| **À traiter** | les dossiers « à reprendre » des consignes (par priorité), les non lues, les lues restées sans réponse, les « répondu, à vérifier » ; repliées en dessous, celles où vous attendez le client |
+| **À traiter** | les non lues, les lues restées sans réponse (d'après l'historique, ou d'après l'aperçu de la liste quand la collecte n'est pas encore passée), les « répondu, à vérifier » ; repliées en dessous, celles où vous attendez le client |
+| **À reprendre** | les dossiers des consignes, par priorité, avec la réponse déjà écrite (présent quand un fichier de consignes est importé) |
 | **Responsable** | ce qu'un salarié a passé au responsable (N+1) pour décision |
 | **Traités** | ce qui a été marqué traité, ou répondu depuis le panneau |
 
@@ -774,19 +776,29 @@ Le parcours tient en trois gestes :
    message proposé ;
 2. **Envoyer** (ou, s'il n'y a rien à envoyer, **Traité** / **Responsable (N+1)**) ;
 3. **Dossier suivant** : le panneau enchaîne sur le dossier d'après, dans l'ordre de la
-   liste. « ← Dossiers » revient à la liste à tout moment.
+   liste, puis revient sur ceux qui ont été sautés. « ← Liste » revient à la liste à
+   tout moment.
 
-Dans la liste, **Traité** et **N+1** classent un dossier sans l'ouvrir, **À traiter** le
+Dans la liste, **Traité** et **Responsable** classent un dossier sans l'ouvrir, **À traiter** le
 remet dans la file, et « Plus anciens d'abord ⇅ » inverse l'ordre. Le nombre de dossiers
 à traiter reste visible sur l'onglet et sur la pastille « SAV » quand le panneau est
 replié. Si le client réécrit après coup, la ligne de la liste change : un dossier traité
-**revient dans « À traiter »**, un dossier N+1 y reste avec la mention « le client a
-réécrit depuis ». Ces états vivent dans `data/suivi.json`, désignés par empreinte, et se
+**revient dans « À traiter »**, un dossier passé au responsable y reste avec la mention
+« le client a réécrit depuis ». Ces états vivent dans `data/suivi.json`, désignés par empreinte, et se
 partagent donc entre les postes qui utilisent le même relais. Les pseudos sont lus sur
 la page au moment du parcours : le relais s'en sert pour retrouver une empreinte, et ne
-les écrit ni dans l'historique ni dans le journal. Une conversation lue qui a bougé
-depuis la dernière collecte n'a pas d'état connu : le panneau en donne le nombre et
-propose de mettre l'historique à jour.
+les écrit ni dans l'historique ni dans le journal.
+
+**Une conversation lue, que la collecte n'a pas encore relue** (jamais collectée, ou
+qui a bougé depuis) est rangée d'après l'aperçu de sa ligne dans la liste Whatnot, sans
+l'ouvrir. La liste fait précéder vos propres messages de « Moi : » : une ligne sans ce
+préfixe se termine donc sur un message du client, et va dans « À traiter » avec la
+mention « Le client a écrit en dernier » — sauf simple « merci » ou partage de live, et,
+pour une conversation jamais collectée, seulement si elle a moins de deux semaines.
+Garde-fou : si aucune ligne de la liste ne montre le préfixe (page différente, langue
+non prévue), l'outil ne devine pas ; ces conversations sont seulement comptées
+(« N autres conversations ne sont pas à jour dans l'historique »), avec le bouton pour
+lancer la collecte. La liste est relue d'elle-même quand elle a plus d'un quart d'heure.
 
 Trois sécurités encadrent l'envoi depuis le panneau :
 
@@ -1005,13 +1017,15 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `POST /v1/history` | enregistre une conversation lue par le collecteur (nettoyée avant écriture) |
 | `POST /v1/history/reset` | efface l'historique collecté |
 | `POST /v1/history/unread` | anciennetés des conversations non lues croisées par la collecte |
-| `POST /v1/followup/lookup` | état de lignes de la liste lues en direct (rien n'est écrit) : suivi, marque, dossier à reprendre |
+| `POST /v1/followup/lookup` | état de lignes de la liste lues en direct (rien n'est écrit) : suivi, marque, dossier à reprendre, et `hint` — qui a écrit en dernier d'après l'aperçu (`shop`, `customer`, `closing`) |
 | `POST /v1/followup/mark` | marque une conversation `traite`, `n1` ou `a_traiter` (`{name, key, state}`) |
 | `GET /v1/consignes` · `POST /v1/consignes` · `POST /v1/consignes/reset` | consignes de la boutique : état, import (`{content}`), retrait |
 | `POST /v1/consignes/case` | prépare en brouillon la réponse d'un dossier à reprendre (`{name, key, text}`), colis vérifié chez Whatnot si la commande est connue |
 | `POST /v1/customer/orders` | commandes rattachées à un client et état de leurs colis (`{customerName, refresh}`) ; `refresh` relit le suivi chez Whatnot |
 | `GET /v1/day` | où en est la journée : historique, consignes, réponses envoyées, dossiers chez le responsable, rapport fait ou non |
 | `POST /v1/report` | texte du rapport au responsable (`{day?, counts, names}`) ; les pseudos fournis par le panneau servent à composer le texte et ne sont pas enregistrés |
+| `POST /v1/report/done` | le rapport a été copié ou l'e-mail ouvert (`{via, summary}`) : note au journal, en chiffres ; c'est ce qui coche l'étape 4 |
+| `POST /v1/history/done` | fin d'une collecte (`{reason, read, saved, alreadyKnown, unread}`) : l'historique est à jour à cet instant, même si rien de nouveau n'a été lu |
 | `GET /v1/followup` | suivi des dossiers : en attente de la boutique, du client, à vérifier, répondus, clos |
 | `GET /v1/export?what=conversations\|replies` | export CSV de l'historique ou du journal des réponses |
 | `POST /v1/history/known` | pour des lignes de la liste des conversations : déjà collectées ou non, et date du dernier message |
@@ -1095,8 +1109,8 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 ## Tests
 
 ```bash
-npm test         # 311 tests du moteur et du relais, ~2 s, aucun appel réseau
-npm run test:ui  # essais de l'interface dans un vrai navigateur, ~3 min
+npm test         # 318 tests du moteur et du relais, ~8 s, aucun appel réseau
+npm run test:ui  # essais de l'interface dans un vrai navigateur (19 scénarios), ~6 min
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur

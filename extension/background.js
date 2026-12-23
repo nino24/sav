@@ -67,13 +67,32 @@ async function relay(path, { method = 'GET', body } = {}) {
   }
 }
 
+// Onglet des options demande depuis le panneau, le temps que la page s'ouvre.
+let wantedOptionsTab = '';
+
 const HANDLERS = {
   getSettings: () => getSettings().then((data) => ({ ok: true, data })),
   setSettings: (payload) => setSettings(payload).then((data) => ({ ok: true, data })),
   // Depuis le panneau : la page des options n'est pas atteignable autrement.
-  openOptions: async () => {
+  // `tab` : l'onglet des options a montrer (« consignes », « suivi »…).
+  openOptions: async (payload) => {
+    wantedOptionsTab = typeof payload?.tab === 'string' ? payload.tab.slice(0, 20) : '';
     await chrome.runtime.openOptionsPage();
+    // Page deja ouverte : elle ne se recharge pas, on lui indique l'onglet.
+    if (wantedOptionsTab) {
+      try {
+        chrome.runtime.sendMessage?.({ action: 'showOptionsTab', tab: wantedOptionsTab })?.catch?.(() => {});
+      } catch {
+        // Aucune page pour recevoir le message : elle le demandera en s'ouvrant.
+      }
+    }
     return { ok: true };
+  },
+  // La page des options, en s'ouvrant, demande l'onglet attendu (une fois).
+  optionsTab: async () => {
+    const tab = wantedOptionsTab;
+    wantedOptionsTab = '';
+    return { ok: true, data: { tab } };
   },
   health: () => relay('/health'),
   getConfig: () => relay('/v1/config'),
@@ -105,6 +124,8 @@ const HANDLERS = {
   customerOrders: (payload) => relay('/v1/customer/orders', { method: 'POST', body: payload }),
   day: () => relay('/v1/day'),
   report: (payload) => relay('/v1/report', { method: 'POST', body: payload }),
+  reportDone: (payload) => relay('/v1/report/done', { method: 'POST', body: payload || {} }),
+  historyDone: (payload) => relay('/v1/history/done', { method: 'POST', body: payload || {} }),
   exportCsv: (payload) => relay(`/v1/export?what=${payload?.what === 'replies' ? 'replies' : 'conversations'}`),
   proposals: () => relay('/v1/replies/proposals'),
   dismissProposal: (payload) => relay('/v1/replies/proposals/dismiss', { method: 'POST', body: payload }),

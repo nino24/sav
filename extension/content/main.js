@@ -54,19 +54,51 @@
     newestFirst: false,
     // Ou en est la journee (historique, rapport, envois) : vient du relais.
     day: null,
+    // Marques posees pendant une lecture de la liste (nom -> marque).
+    marksDuringScan: new Map(),
   };
 
   // ------------------------------------------------------------ transport
 
+  // L'extension a ete rechargee ou mise a jour alors que cette page etait
+  // ouverte : l'ancien panneau ne peut plus rien joindre. Il le dit une fois.
+  let orphaned = false;
+  const ORPHAN_MESSAGE = 'L\'extension a été mise à jour ou rechargée : rechargez cette page (touche F5) pour retrouver le panneau.';
+
+  function orphan() {
+    if (!orphaned) {
+      orphaned = true;
+      state.relayOk = false;
+      panel.setStatus('error', 'Page à recharger');
+      panel.renderMessage(ORPHAN_MESSAGE, 'ko', {
+        actions: [{ label: 'Recharger la page', onclick: () => window.location.reload(), primary: true }],
+      });
+      panel.expand();
+    }
+    return { ok: false, orphaned: true, error: ORPHAN_MESSAGE };
+  }
+
+  const isOrphanError = (message) => /context invalidated|Extension context/i.test(String(message || ''));
+
   function call(action, payload) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage({ action, payload }, (response) => {
-        if (chrome.runtime.lastError) {
-          resolve({ ok: false, error: chrome.runtime.lastError.message });
-          return;
-        }
-        resolve(response || { ok: false, error: 'Aucune réponse du service worker' });
-      });
+      if (orphaned) {
+        resolve(orphan());
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage({ action, payload }, (response) => {
+          const failure = chrome.runtime.lastError?.message;
+          if (failure) {
+            resolve(isOrphanError(failure) ? orphan() : { ok: false, error: failure });
+            return;
+          }
+          resolve(response || { ok: false, error: 'Aucune réponse du service worker' });
+        });
+      } catch (err) {
+        // sendMessage leve une exception quand l'extension n'existe plus.
+        resolve(isOrphanError(err?.message) || !chrome.runtime?.id ? orphan() : { ok: false, error: err?.message || 'Extension injoignable' });
+      }
     });
   }
 
@@ -134,8 +166,9 @@
     panel.on('pane', async (name) => {
       if (name !== 'dossiers') return;
       // L'onglet « Dossiers » ramene toujours au parcours de la journee.
+      reportRequest += 1;
       panel.showHome();
-      if (!state.follow) {
+      if (!state.follow || followIsStale()) {
         ensureDossiers();
         return;
       }
@@ -150,7 +183,7 @@
     });
     panel.on('health', () => panel.renderHealth(adapter.health()));
     panel.on('calibrate', startCalibration);
-    panel.on('history', showHistory);
+    panel.on('history', () => showHistory({ home: false }));
     panel.on('report', showReport);
     panel.on('copyReport', copyReport);
     panel.on('killswitch', async (enabled) => {
@@ -178,7 +211,18 @@
     if (!state.relayOk) {
       if (!(await refreshStatus())) return;
     }
-    if (!state.follow) showFollowUp();
+    if (!state.follow || followIsStale()) showFollowUp();
+  }
+
+  // Au-dela, la liste des conversations est relue d'elle-meme quand on revient
+  // sur « Dossiers » : des messages ont pu arriver entre-temps.
+  const FOLLOW_STALE_MS = 15 * 60 * 1000;
+
+  /** Le releve affiche est-il trop ancien pour s'y fier ? */
+  function followIsStale() {
+    if (!state.follow?.readAt) return false;
+    if (state.sending || state.opening || state.busy || state.harvesting || state.scanning) return false;
+    return Date.now() - state.follow.readAt > FOLLOW_STALE_MS;
   }
 
   // ------------------------------------------------------- boucle de veille
@@ -189,7 +233,7 @@
   }
 
   function tick() {
-    if (state.busy || state.sending || state.opening || state.calibrating || state.harvesting) return;
+    if (orphaned || state.busy || state.sending || state.opening || state.calibrating || state.harvesting) return;
     const thread = adapter.readThread();
     if (!thread || !thread.messages.length) return;
 
@@ -249,7 +293,7 @@
     if (item.mark?.state === 'traite' && !item.mark.stale && (item.kind !== 'unread' || item.mark.keyed)) return 'done';
     // Dossier prepare par Claude a partir de l'export : sa reponse est deja ecrite.
     if (item.resume) return 'resume';
-    if (['unread', 'unanswered', 'check'].includes(item.kind)) return 'todo';
+    if (['unread', 'unanswered', 'check', 'moved'].includes(item.kind)) return 'todo';
     return item.kind === 'awaiting_customer' ? 'waiting' : 'none';
   }
 
@@ -273,7 +317,10 @@
   function nextItem(name) {
     const queue = state.queues[state.queueTab] || [];
     const index = queue.findIndex((item) => sameName(item.name, name));
-    return queue.slice(index + 1).find((item) => tabOf(item) === state.queueTab) || null;
+    // Ceux d'apres d'abord ; arrive au bout, on revient a ceux d'avant qui
+    // n'ont pas ete regles (dossier saute, ou ouvert dans le desordre).
+    const rest = [...queue.slice(index + 1), ...queue.slice(0, Math.max(index, 0))];
+    return rest.find((item) => tabOf(item) === state.queueTab) || null;
   }
 
   function navFor(name) {
@@ -297,7 +344,7 @@
         const res = await call('customerOrders', { customerName: current.customerName, refresh });
         return res.ok ? res.data : { error: res.error || 'relais injoignable' };
       },
-      onOptions: () => call('openOptions'),
+      onOptions: (tab) => call('openOptions', typeof tab === 'string' ? { tab } : {}),
       onMark: async (mark) => {
         if (!(await markThread(current.customerName, mark))) return;
         dropDecision('cancelled');
@@ -319,10 +366,17 @@
     const row = state.follow?.rows.find((item) => sameName(item.name, name));
     if (!row) return;
     row.mark = mark === 'a_traiter' ? null : { state: mark, stale: false, keyed: true };
-    refreshDay();
+    // Marque posee pendant une lecture de la liste : elle sera reportee sur le
+    // nouveau releve, qui a ete demande au relais avant elle.
+    if (state.scanning) state.marksDuringScan.set(String(name).toLowerCase(), mark);
     // Une reponse vient de partir : la conversation n'est plus « non lue ».
     if (mark === 'traite' && row.kind === 'unread') row.kind = 'answered';
     renderDossiers({ activate: false, rebuildQueue: mark === 'a_traiter' });
+    // Les compteurs du jour (reponses envoyees, dossiers chez le responsable)
+    // viennent du relais : on les relit, puis on reaffiche.
+    refreshDay().then((ok) => {
+      if (ok && state.follow && !state.scanning) renderDossiers({ activate: false });
+    });
   }
 
   function renderDossiers({ activate = true, rebuildQueue = false } = {}) {
@@ -338,6 +392,7 @@
           groups,
           seen: state.follow.seen,
           reason: state.follow.reason,
+          readAt: state.follow.readAt,
           unknown: state.follow.rows.filter((item) => item.kind === 'unknown' && !item.resume && !item.mark).length,
           day: state.day,
           missingCases: state.follow.missingCases,
@@ -353,8 +408,8 @@
           renderDossiers({ rebuildQueue: true });
         },
         onRefresh: () => showFollowUp(),
-        onHistory: showHistory,
-        onOptions: () => call('openOptions'),
+        onHistory: () => showHistory({ home: true }),
+        onOptions: (tab) => call('openOptions', typeof tab === 'string' ? { tab } : {}),
         onReport: () => showDayReport(),
         onOpen: openDossier,
         onMark: async (item, mark) => {
@@ -374,15 +429,30 @@
     return res.ok;
   }
 
+  // Numero de la derniere demande de rapport : une reponse en retard du relais
+  // ne doit pas reafficher le rapport par-dessus ce que l'on regarde depuis.
+  let reportRequest = 0;
+
   /** Rapport de la journee pour le responsable, a copier ou a envoyer par e-mail. */
   async function showDayReport({ withNames = true } = {}) {
+    reportRequest += 1;
+    const request = reportRequest;
     const handlers = {
       onBack: () => {
+        reportRequest += 1;
         panel.showHome();
         showDossiers();
       },
       onNames: (value) => showDayReport({ withNames: value }),
+      onOptions: (tab) => call('openOptions', typeof tab === 'string' ? { tab } : {}),
+      // Copie ou e-mail : c'est la que le rapport compte comme transmis.
+      onShared: async (via) => {
+        await call('reportDone', { via, summary: shownSummary });
+        refreshDay();
+      },
     };
+    // Chiffres du rapport affiche : notes au journal quand il est transmis.
+    let shownSummary = null;
     panel.renderDayReport({ phase: 'loading' }, handlers);
     const rows = state.follow?.rows || [];
     const groups = groupRows(rows);
@@ -392,12 +462,14 @@
     if (withNames) for (const row of rows) if (row.ref && row.name) names[row.ref] = row.name;
     const res = await call('report', { counts: { todo: groups.todo.length, resume: groups.resume.length }, names });
     // L'adresse du responsable a pu etre saisie dans les options entre-temps.
-    state.settings = (await call('getSettings')).data || state.settings;
+    const settings = (await call('getSettings')).data;
+    if (settings) state.settings = settings;
+    if (request !== reportRequest) return;
     if (!res.ok) {
       panel.renderDayReport({ phase: 'error', error: res.error || 'relais injoignable' }, handlers);
       return;
     }
-    refreshDay();
+    shownSummary = res.data.summary || null;
     panel.renderDayReport({ phase: 'done', ...res.data, withNames, email: state.settings?.managerEmail || '' }, handlers);
   }
 
@@ -422,7 +494,7 @@
   }
 
   /** Ouvre un dossier de la liste et prepare ce qu'il y a a repondre. */
-  async function openDossier(item) {
+  async function openDossier(item, { after = '' } = {}) {
     if (state.harvesting) {
       panel.flash('Collecte de l\'historique en cours : arrêtez-la d\'abord');
       return;
@@ -433,7 +505,7 @@
     const tab = tabOf(item);
     if (tab === 'todo' || tab === 'resume') state.queueTab = tab;
     dropDecision('cancelled');
-    panel.renderLoading(`Ouverture de ${item.name}…`);
+    panel.renderLoading(`${after}Ouverture de ${item.name}…`);
     // Une analyse est peut-etre en cours pour la conversation precedente : on
     // la laisse finir (son resultat sera ecarte) avant d'ouvrir celle-ci.
     for (let waited = 0; state.busy && waited < 15000; waited += 150) await sleep(150);
@@ -447,7 +519,7 @@
     if (!thread) {
       state.opening = false;
       panel.renderMessage(
-        `La conversation de ${item.name} ne s'est pas ouverte. Actualisez la liste des dossiers, ou ouvrez-la à la main.`,
+        `${after}La conversation de ${item.name} ne s'est pas ouverte. Actualisez la liste des dossiers, ou ouvrez-la à la main.`,
         'ko',
         { actions: [{ label: 'Retour aux dossiers', onclick: () => showDossiers(), primary: true }] },
       );
@@ -710,28 +782,74 @@
     panel.clearCountdown();
     panel.setSending(true);
 
-    const result = await adapter.sendReply(textToSend);
-    state.busy = false;
-    state.sending = false;
+    let result;
+    try {
+      result = await adapter.sendReply(textToSend, { expectThreadId: current.threadId });
+    } catch (err) {
+      result = { ok: false, error: err?.message || 'erreur inattendue' };
+    } finally {
+      state.busy = false;
+      state.sending = false;
+    }
+
+    // Une autre conversation a ete ouverte entre le clic et l'envoi : rien
+    // n'est parti, et le texte n'est pas laisse dans le champ de l'autre.
+    if (result.wrongThread) {
+      dropDecision('cancelled');
+      // Champ vide par la page sans changement de conversation visible : dit tel
+      // quel, pour ne pas envoyer chercher une conversation qui n'a pas bouge.
+      const why = result.composerReset
+        ? 'le champ de saisie de Whatnot a été vidé au moment de l\'envoi (conversation changée ou page rechargée)'
+        : 'la conversation affichée a changé au moment de l\'envoi';
+      panel.renderMessage(
+        `Rien n'a été envoyé : ${why}. Rouvrez le dossier de ${current.customerName || 'ce client'} pour répondre ; si cela se reproduit, utilisez « Copier » et collez la réponse dans Whatnot.`,
+        'ko',
+        { actions: [{ label: 'Retour aux dossiers', onclick: () => showDossiers(), primary: true }] },
+      );
+      return;
+    }
 
     if (!result.ok) {
       reportOutcome(decision.decisionId, 'failed', current.threadId, { error: result.error });
       state.decision = null;
       state.decisionThread = '';
-      adapter.fillComposer(textToSend);
+      // Le texte n'est remis dans le champ que si c'est toujours la bonne conversation.
+      const still = adapter.readThread()?.threadId === current.threadId;
+      if (still) adapter.fillComposer(textToSend);
       panel.renderMessage(
-        `L'envoi n'a pas abouti (${result.error}). Le texte est dans le champ de Whatnot : vérifiez la conversation, puis envoyez-le vous-même s'il n'est pas parti.`,
+        still
+          ? `L'envoi n'a pas abouti (${result.error}). Le texte est dans le champ de Whatnot : regardez la conversation, puis envoyez-le vous-même s'il n'est pas parti.`
+          : `L'envoi n'a pas abouti (${result.error}). Rouvrez la conversation de ${current.customerName || 'ce client'} et vérifiez si le message est parti.`,
         'ko',
-        { actions: [{ label: 'Retour aux dossiers', onclick: () => showDossiers() }] },
+        {
+          actions: [
+            {
+              label: 'Je l\'ai envoyé moi-même',
+              primary: true,
+              onclick: async () => {
+                if (!(await markThread(current.customerName, 'traite'))) return;
+                noteMark(current.customerName, 'traite');
+                panel.renderDone(
+                  { text: 'Dossier classé comme traité.', hasNext: Boolean(nextItem(current.customerName)) },
+                  { onNext: () => openNext(current.customerName), onBack: () => showDossiers() },
+                );
+              },
+            },
+            { label: 'Retour aux dossiers', onclick: () => showDossiers() },
+          ],
+        },
       );
       return;
     }
 
     state.lastSentText = textToSend;
     const edited = textToSend.trim() !== (originalText || '').trim();
-    reportOutcome(decision.decisionId, edited ? 'sent_edited' : 'sent', current.threadId, {
+    // Attendu : le compteur « réponses envoyées aujourd'hui » se lit juste après.
+    await reportOutcome(decision.decisionId, edited ? 'sent_edited' : 'sent', current.threadId, {
       sentText: textToSend,
       replyId: replyId || decision.reply?.id || decision.replyId,
+      // Sert au relais a masquer le prenom dans son journal ; il ne le garde pas.
+      customerName: current.customerName,
     });
     state.decision = null;
     state.decisionThread = '';
@@ -744,7 +862,7 @@
     const next = thenNext ? nextItem(current.customerName) : null;
     if (next) {
       panel.flash('Réponse envoyée · dossier suivant');
-      openDossier(next);
+      openDossier(next, { after: `Réponse envoyée à ${current.customerName}. ` });
       return;
     }
     panel.renderDone(
@@ -772,8 +890,8 @@
   }
 
   function reportOutcome(decisionId, status, threadId, extra = {}) {
-    if (!decisionId) return;
-    call('outcome', { decisionId, status, threadId, ...extra });
+    if (!decisionId) return Promise.resolve();
+    return call('outcome', { decisionId, status, threadId, ...extra });
   }
 
   // ----------------------------------------------------- suivi des dossiers
@@ -782,6 +900,9 @@
   // compter, et de toute facon a un volume raisonnable.
   const FOLLOW_MAX_ROWS = 600;
   const FOLLOW_HORIZON_DAYS = 90;
+  // Conversation lue, jamais collectee, ou le client a ecrit en dernier :
+  // proposee « a traiter » si elle a moins de deux semaines.
+  const MOVED_MAX_DAYS = 14;
 
   /** Lit la liste des conversations, sans en ouvrir aucune, et range les dossiers. */
   async function showFollowUp() {
@@ -799,6 +920,7 @@
     }
     state.scanning = true;
     state.stopScan = false;
+    state.marksDuringScan.clear();
     const handlers = { onStop: () => { state.stopScan = true; } };
     panel.renderFollowUp({ phase: 'running', seen: 0 }, handlers, { activate: activate() });
 
@@ -861,10 +983,22 @@
     }
 
     const open = adapter.readThread()?.customerName || '';
+    // Le relais dit, d'apres l'apercu de chaque ligne, qui a ecrit en dernier
+    // (`hint`). La liste Whatnot fait preceder VOS messages d'un « Moi : » : si
+    // elle le fait bien ici (au moins une ligne le montre), une conversation
+    // lue dont l'apercu est un message du client est a traiter, meme si la
+    // collecte ne l'a pas encore relue.
+    const prefixSeen = [...seen.values()].some((row) => row.hint === 'shop');
+    const customerLast = (row) => {
+      if (!prefixSeen || row.hint !== 'customer') return false;
+      // Jamais collectee : seulement si elle est recente, pour ne pas faire
+      // remonter d'un coup des mois de conversations closes.
+      return row.known || (row.listDays !== null && row.listDays <= MOVED_MAX_DAYS);
+    };
     const rows = [...seen.values()].map((row, rank) => {
       let kind = 'closed';
       if (row.unread) kind = 'unread';
-      else if (!row.known || !row.unchanged) kind = 'unknown';
+      else if (!row.known || !row.unchanged) kind = customerLast(row) ? 'moved' : 'unknown';
       else if (row.status === 'awaiting_shop') kind = 'unanswered';
       else if (row.status === 'awaiting_customer') kind = 'awaiting_customer';
       else if (row.check) kind = 'check';
@@ -872,7 +1006,7 @@
       return {
         ...row,
         kind,
-        days: kind === 'unread' || kind === 'unknown' ? row.listDays : row.ageDays,
+        days: ['unread', 'unknown', 'moved'].includes(kind) ? row.listDays : row.ageDays,
         // Rang dans la liste Whatnot : 0 pour la conversation la plus recente.
         rank,
         current: sameName(row.name, open),
@@ -890,7 +1024,14 @@
           .map((c) => ({ priorite: c.priorite, sujet: c.sujet, ref: c.conversation, collected: c.collected }));
       }
     }
-    state.follow = { rows, seen: seen.size, reason, missingCases: missingList.length, missingList, consignes: consignesLoaded, whatnotApi };
+    // Un dossier classe pendant la lecture garde sa marque : le relais avait
+    // repondu pour sa ligne avant qu'elle soit posee.
+    for (const row of rows) {
+      const mark = state.marksDuringScan.get(String(row.name).toLowerCase());
+      if (mark) row.mark = mark === 'a_traiter' ? null : { state: mark, stale: false, keyed: true };
+    }
+    state.marksDuringScan.clear();
+    state.follow = { rows, seen: seen.size, reason, readAt: Date.now(), missingCases: missingList.length, missingList, consignes: consignesLoaded, whatnotApi };
     await refreshDay();
     renderDossiers({ activate: activate(), rebuildQueue: true });
   }
@@ -926,8 +1067,16 @@
   };
 
   /** Ecran d'accueil de la collecte, avec un essai de lecture sur la conversation ouverte. */
-  async function showHistory({ error } = {}) {
+  // La mise a jour de l'historique a-t-elle ete demandee depuis « Ma journée » ?
+  let historyFromHome = false;
+  const historyHome = () => {
+    panel.showHome();
+    showDossiers();
+  };
+
+  async function showHistory({ error, home } = {}) {
     if (state.harvesting) return;
+    if (typeof home === 'boolean') historyFromHome = home;
     if (!harvest) {
       panel.renderMessage('Collecteur indisponible : rechargez l\'extension.', 'ko', { pane: 'outils' });
       return;
@@ -950,8 +1099,9 @@
       if (res.ok) preview = res.data;
     }
     panel.renderHarvest(
-      { phase: 'idle', status: status.data, preview, error, skipsUnread: Boolean(adapter.health().detectsUnread) },
+      { phase: 'idle', home: historyFromHome, status: status.data, preview, error, skipsUnread: Boolean(adapter.health().detectsUnread) },
       {
+        onHome: historyHome,
         onStart: startHarvest,
         onReset: async () => {
           if (!window.confirm('Effacer toutes les conversations collectées ? Rien n\'est modifié dans Whatnot.')) return;
@@ -994,6 +1144,13 @@
     state.queues = { todo: [], resume: [] };
     panel.setTodoCount(null);
 
+    await call('historyDone', {
+      reason: result.error ? 'error' : result.reason,
+      read: result.stats?.read,
+      saved: result.stats?.saved,
+      alreadyKnown: result.stats?.alreadyKnown,
+      unread: result.stats?.unread,
+    });
     const status = await call('historyStatus');
     panel.renderHarvest(
       {
@@ -1002,8 +1159,9 @@
         status: status.ok ? status.data : null,
         outcome: HARVEST_OUTCOMES[result.reason] || 'Collecte terminée.',
         error: result.error,
+        home: historyFromHome,
       },
-      { onBack: () => showHistory(), onDossiers: () => showDossiers() },
+      { onBack: () => showHistory(), onDossiers: historyHome, onHome: historyHome },
     );
   }
 

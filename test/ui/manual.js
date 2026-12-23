@@ -169,16 +169,18 @@ const mock = await startMock();
 const api = await startWhatnotApi();
 const relay = await startRelay({ env: api.env });
 const VIEW = { width: 1240, height: 920 };
+// Les heures affichees dans le volet et celles du rapport (fuseau du relais) doivent concorder.
+const ZONE = 'Europe/Paris';
 
 try {
   // ---- 1er passage : collecte de l'historique, pour obtenir les references
   {
     const background = loadBackground({ relayUrl: relay.url, token: relay.token, autoTriage: false });
-    const { page, context } = await openInbox(browser, { mock, background, convs: CONVS, only: true, viewport: VIEW, scale: SCALE });
+    const { page, context } = await openInbox(browser, { mock, background, convs: CONVS, only: true, viewport: VIEW, scale: SCALE, timezoneId: ZONE });
     await page.click('.sav-toggle');
     await waitHome(page);
     await page.click('.sav-icon-btn[aria-label="Outils"]');
-    await page.click('.sav-tool:has-text("Collecter l\'historique")');
+    await page.click('.sav-tool:has-text("Mettre à jour l\'historique")');
     await page.waitForSelector(`${pane('outils')} select`);
     await shoot(page, 'collecte', { selector: '.sav-panel' });
     await page.click(`${pane('outils')} .sav-btn-primary`);
@@ -210,7 +212,7 @@ try {
   // ---- 2e passage : la journee d'un salarie
   {
     const background = loadBackground({ relayUrl: relay.url, token: relay.token, autoTriage: true, managerEmail: 'responsable@exemple.fr' });
-    const { page, context, errors } = await openInbox(browser, { mock, background, convs: CONVS, only: true, viewport: VIEW, scale: SCALE });
+    const { page, context, errors } = await openInbox(browser, { mock, background, convs: CONVS, only: true, viewport: VIEW, scale: SCALE, timezoneId: ZONE });
     await page.click('.sav-toggle');
     await waitHome(page);
     await page.click('.sav-icon-btn[aria-label="Réduire"]');
@@ -233,10 +235,10 @@ try {
     await shoot(page, 'dossiers', {
       selector: '.sav-panel',
       marks: [
-        ['.sav-tab', '1', 'À traiter', 4, 4],
+        ['.sav-tab', '1', 'À traiter', 3, 3],
         [`${pane('dossiers')} .sav-follow li`, '2', '', -9, 10],
         [`${pane('dossiers')} .sav-follow li .sav-follow-actions`, '3', '', -14, 2],
-        ['.sav-home-link', '4', '', 78, -4],
+        ['.sav-home-link', '4', '', 100, 8],
         [`${pane('dossiers')} .sav-foot .sav-btn`, '5', 'Actualiser', -4, 2],
       ],
     });
@@ -258,7 +260,7 @@ try {
     await shoot(page, 'a-reprendre', {
       selector: '.sav-panel',
       marks: [
-        ['.sav-tab', '1', 'À reprendre', 4, 4],
+        ['.sav-tab', '1', 'À reprendre', 6, -8],
         ['.sav-resume-head', '2', '', -9, 8],
         [`${pane('dossiers')} .sav-follow-parcel`, '3', '', -9, 2],
         [`${pane('dossiers')} .sav-follow-reply`, '4', 'Réponse prête', -9, 2],
@@ -350,7 +352,7 @@ try {
     await shoot(page, 'outils', {
       selector: '.sav-panel',
       marks: [
-        ['.sav-tool', '1', 'Collecter', -9, 8],
+        ['.sav-tool', '1', 'Mettre à jour', -9, 8],
         ['.sav-tool', '2', 'Options', -9, 8],
         ['.sav-tool', '3', 'Vérifier', -9, 8],
         ['.sav-switch', '4', '', -9, 8],
@@ -363,7 +365,7 @@ try {
   // ---- relais arrete
   {
     const background = loadBackground({ relayUrl: 'http://127.0.0.1:9', token: 'abc' });
-    const { page, context } = await openInbox(browser, { mock, background, convs: CONVS, only: true, viewport: VIEW, scale: SCALE });
+    const { page, context } = await openInbox(browser, { mock, background, convs: CONVS, only: true, viewport: VIEW, scale: SCALE, timezoneId: ZONE });
     await page.click('.sav-toggle');
     await page.waitForSelector('.sav-card-ko');
     await shoot(page, 'relais-arrete', { selector: '.sav-panel' });
@@ -406,7 +408,7 @@ try {
   h2 .n { flex: none; width: 8mm; height: 8mm; border-radius: 50%; background: #16181d; color: #fff; font-size: 11pt; display: grid; place-items: center; }
   h3 { font-size: 11pt; margin: 4mm 0 1mm; }
   p { margin: 0 0 2.5mm; }
-  section { break-inside: avoid; margin-bottom: 6.5mm; }
+  section { break-inside: avoid; margin-bottom: 5.5mm; }
   section.page { break-before: page; }
   .brief { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; margin: 0 0 5mm; }
   .brief div { background: #f3f4f7; border-radius: 3mm; padding: 3.5mm; }
@@ -422,8 +424,10 @@ try {
   img.mid { width: 84%; }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; align-items: start; }
   .cols.tight { grid-template-columns: 54mm 1fr; }
+  .after { margin-top: 3mm; }
+  .after .rule { margin-bottom: 0; }
   ol.legend { list-style: none; margin: 0; padding: 0; counter-reset: l; }
-  ol.legend li { counter-increment: l; position: relative; padding-left: 9mm; margin-bottom: 3mm; }
+  ol.legend li { counter-increment: l; position: relative; padding-left: 9mm; margin-bottom: 2.4mm; }
   ol.legend li::before { content: counter(l); position: absolute; left: 0; top: 0.2mm; width: 6mm; height: 6mm; border-radius: 50%; background: #e11d48; color: #fff; font-weight: 700; font-size: 9pt; display: grid; place-items: center; }
   ol.steps { margin: 0 0 3mm; padding-left: 5.5mm; }
   ol.steps li { margin-bottom: 1.5mm; }
@@ -473,7 +477,7 @@ try {
 <section class="page">
   <h2><span class="n">2</span>« Ma journée » : le parcours, dans l'ordre</h2>
   <p>Suivez les étapes de haut en bas. La prochaine à faire est en couleur, avec son bouton ; celles qui sont faites sont cochées. Tant que les quatre ne sont pas cochées, il reste quelque chose à faire.</p>
-  <div class="cols narrow">
+  <div class="cols tight">
     ${img('ma-journee')}
     <div>
       ${legend([
@@ -483,25 +487,28 @@ try {
         '<b>Envoyer le rapport au responsable.</b> Ce qui a été fait aujourd\'hui et ce qu\'il doit décider (partie 8).',
         '<b>Une fois par semaine</b> : faire analyser l\'historique par Claude, pour renouveler les dossiers à reprendre (partie 9).',
       ])}
-      <p>En bas : « Chez le responsable » et « Traités » ouvrent ces deux listes. <b class="k">Actualiser</b> relit la liste des conversations.</p>
     </div>
   </div>
+  <p class="after">En bas du volet : « Chez le responsable » et « Traités » ouvrent ces deux listes ; <b class="k">Actualiser</b> relit la liste des conversations, qui se relit aussi d'elle-même au bout d'un quart d'heure.</p>
 </section>
 
 <section>
   <h2><span class="n">3</span>Les nouveaux messages (« À traiter »)</h2>
-  <div class="cols narrow">
+  <div class="cols tight">
     ${img('dossiers')}
     <div>
       ${legend([
-        '<b>Quatre onglets.</b> « À traiter » : les nouveaux messages. « À reprendre » : les dossiers préparés par Claude. « N+1 » : ce qui attend la décision du responsable. « Traités » : ce qui est fait.',
+        '<b>Quatre onglets.</b> « À traiter » : les messages qui attendent une réponse. « À reprendre » : les dossiers préparés par Claude. « Responsable » : ce qui attend la décision du responsable (N+1). « Traités » : ce qui est fait.',
         '<b>Un dossier.</b> Le nom du client, depuis combien de temps il attend, son dernier message. <b>Cliquez dessus pour l\'ouvrir.</b>',
-        '<b>Classer sans ouvrir.</b> « Traité » range le dossier, « N+1 » le passe au responsable.',
+        '<b>Classer sans ouvrir.</b> « Traité » range le dossier, « Responsable » le passe au responsable (N+1).',
         '<b>← Ma journée</b> revient au parcours du jour.',
         '<b>Actualiser</b> relit la liste des conversations (nouveaux messages).',
       ])}
-      <p><b>Les couleurs.</b> <span class="pill p1">P1</span> urgent · <span class="pill p2">P2</span> important · <span class="pill p3">P3</span> peut attendre. Un délai <b style="color:#b91c1c">en rouge</b> : le client attend depuis plus d'une semaine. « Non lue » : conversation que personne n'a encore ouverte.</p>
     </div>
+  </div>
+  <div class="after">
+    <p><b>Les couleurs.</b> <span class="pill p1">P1</span> urgent · <span class="pill p2">P2</span> important · <span class="pill p3">P3</span> peut attendre. Un délai <b style="color:#b91c1c">en rouge</b> : le client attend depuis plus d'une semaine. « Non lue » : conversation que personne n'a encore ouverte.</p>
+    <div class="rule"><b>Pour ne rien louper.</b> « À traiter » contient les conversations non lues, <b>et aussi celles déjà lues où le client a écrit en dernier</b> : un message ouvert dans Whatnot puis laissé sans réponse y reste, avec la mention « Le client a écrit en dernier ». Un simple « merci » n'y figure pas.</div>
   </div>
 </section>
 
@@ -512,11 +519,11 @@ try {
   <div class="cols tight">
     ${img('reponse')}
     ${legend([
-      '<b>Navigation.</b> « ← Dossiers » revient à la liste, « Suivant → » passe au dossier d\'après sans répondre.',
+      '<b>Navigation.</b> « ← Liste » revient à la liste, « Suivant → » passe au dossier d\'après sans répondre.',
       '<b>La commande et son colis</b>, relus chez Whatnot à l\'ouverture du dossier.',
       '<b>Avant d\'envoyer.</b> Ce que vous devez vérifier pour ce client, et les alertes sur le colis. À lire à chaque fois.',
       '<b>Le message.</b> Relisez-le et corrigez-le librement : c\'est ce texte, tel qu\'il est affiché, qui partira. Ici, l\'état du colis a été reporté tout seul dans la phrase.',
-      '<b>Envoyer et suivant</b> envoie le message puis ouvre le dossier d\'après. « Envoyer » envoie et reste sur ce dossier : le panneau confirme l\'envoi et propose « Dossier suivant ». « Copier » si vous préférez coller vous-même.',
+      '<b>Envoyer et suivant</b> envoie le message puis ouvre le dossier d\'après. « Envoyer » envoie et reste sur ce dossier : le panneau confirme l\'envoi et propose « Dossier suivant ». « Copier » si vous préférez coller vous-même. Ces boutons restent visibles en bas du panneau, même sur un petit écran.',
       '<b>Rien à envoyer ?</b> Classez le dossier : « Traité », ou « Responsable (N+1) » si la décision ne vous revient pas.',
     ])}
   </div>
@@ -570,7 +577,7 @@ try {
         '<b>La liste de ce qui reste à compléter</b> s\'affiche sous le message.',
         '<b>L\'envoi reste grisé</b> tant qu\'il reste un crochet ou que le message est vide. Impossible d\'envoyer un texte à trous par erreur.',
       ])}
-      <div class="warn">Si vous changez de conversation dans Whatnot avant d'envoyer, le brouillon disparaît du panneau : une réponse ne peut pas partir chez un autre client. Rouvrez le dossier pour répondre.</div>
+      <div class="warn">Si vous changez de conversation dans Whatnot avant d'envoyer, ou au moment même de l'envoi, <b>rien ne part</b> et le panneau le dit : une réponse ne peut pas partir chez un autre client. Rouvrez le dossier pour répondre.</div>
     </div>
   </div>
 </section>
@@ -578,34 +585,34 @@ try {
 <section class="page">
   <h2><span class="n">8</span>Le rapport au responsable (N+1)</h2>
   <p>En fin de journée, dernière étape de « Ma journée ». Le rapport est rédigé tout seul à partir de ce qui a été fait : il reste à l'envoyer.</p>
-  <div class="cols narrow">
+  <div class="cols tight">
     ${img('rapport')}
     <div>
       ${legend([
         '<b>Le rapport.</b> En bref, puis les dossiers à décider, puis les réponses envoyées. Vous pouvez le corriger ou ajouter un mot avant de l\'envoyer.',
-        '<b>Nommer les clients par leur pseudo Whatnot.</b> Décochez pour un rapport sans aucun pseudo (les dossiers sont alors désignés par leur référence).',
+        '<b>Nommer les clients par leur pseudo.</b> Décochez pour un rapport sans aucun pseudo : dossiers désignés par leur référence, sans l\'état des colis.',
         '<b>Copier le rapport</b>, pour le coller dans un e-mail ou une messagerie.',
-        '<b>Ouvrir un e-mail</b> prépare un message dans votre logiciel de courrier, adressé au responsable. <b>C\'est vous qui l\'envoyez</b> : l\'outil n\'envoie aucun e-mail.',
+        '<b>Ouvrir un e-mail</b> prépare le message, adressé au responsable. <b>C\'est vous qui l\'envoyez</b> : l\'outil n\'envoie aucun e-mail.',
       ])}
-      <p>L'adresse du responsable se règle une fois dans les options, onglet « Réglages », case « E-mail du responsable (N+1) ».</p>
+      <p>L'étape 4 de « Ma journée » se coche quand le rapport est <b>copié</b> ou l'e-mail <b>ouvert</b>. L'adresse du responsable s'enregistre une fois pour toutes, dans les options (onglet « Démarrage »).</p>
     </div>
   </div>
   <h3>Ce que le responsable reçoit</h3>
   <pre class="report">${escapeHtml(shots.rapportTexte.replace(/\nAUTRES MOUVEMENTS\n(- .*\n)+/, '').trim())}</pre>
-  <p>Pour chaque dossier à décider, <b>la réponse proposée</b> est jointe : le responsable répond « d'accord » ou corrige, et vous envoyez la réponse validée depuis l'onglet « N+1 ».</p>
+  <p>Pour chaque dossier à décider, <b>la réponse proposée</b> est jointe : le responsable répond « d'accord » ou corrige, et vous envoyez la réponse validée depuis l'onglet « Responsable ».</p>
 </section>
 
 <section class="page">
   <h2><span class="n">9</span>Chaque semaine : faire analyser l'historique par Claude</h2>
   <p>C'est ce qui alimente l'onglet « À reprendre ». Quatre gestes, dix minutes :</p>
   <ol class="steps">
-    <li><b>Collecter l'historique</b> dans le panneau (étape 1 de « Ma journée », ou bouton ⋯ puis « Collecter l'historique »).</li>
+    <li><b>Mettre à jour l'historique</b> dans le panneau (étape 1 de « Ma journée »).</li>
     <li><b>Exporter</b> : options de l'extension, onglet « Suivi et export », bouton « Exporter les conversations (CSV) ». Le fichier ne contient ni pseudo, ni nom, ni e-mail, ni adresse.</li>
     <li><b>Donner ce fichier à Claude</b>, dans la discussion prévue pour cela. Claude relève les clients sans réponse, les relances, les cas mal traités, et écrit une réponse pour chacun. Il rend un fichier <b>sav-messages.json</b>.</li>
     <li><b>Importer</b> ce fichier : options, onglet « Consignes ». Les nouveaux dossiers apparaissent dans « À reprendre ».</li>
   </ol>
   <div class="pair">${img('options-export', 'wide')}${img('options-consignes', 'wide')}</div>
-  <p>L'import remplace l'ancien fichier. Les dossiers déjà classés « Traité » ou « N+1 » sont conservés.</p>
+  <p>L'import remplace l'ancien fichier. Les dossiers déjà classés « Traité » ou passés au responsable le restent.</p>
   <div class="warn"><b>Pourquoi le colis n'est pas vérifié par Claude lui-même ?</b> Le fichier exporté ne contient volontairement ni pseudo ni numéro de commande : Claude ne peut donc pas savoir de quel colis il s'agit. C'est le panneau, sur votre poste, qui fait le lien et relit le suivi chez Whatnot au moment où vous ouvrez le dossier (partie 6).</div>
 </section>
 
@@ -614,7 +621,7 @@ try {
   <div class="cols tight">
     ${img('outils')}
     ${legend([
-      '<b>Collecter l\'historique.</b> Relit les conversations déjà lues, sans rien envoyer et sans toucher aux non lues. C\'est l\'étape 1 de « Ma journée ».',
+      '<b>Mettre à jour l\'historique.</b> Relit les conversations déjà lues, sans rien envoyer et sans toucher aux non lues. C\'est l\'étape 1 de « Ma journée ».',
       '<b>Options et consignes.</b> Ouvre la page de réglages : état de l\'installation, import des consignes, exports, e-mail du responsable.',
       '<b>Vérifier la lecture de la page.</b> À utiliser si le panneau ne lit plus les conversations.',
       '<b>Coupe-circuit.</b> Bloque tout envoi automatique. Avec vos consignes, tout est déjà proposé en brouillon.',
@@ -640,20 +647,25 @@ try {
 
 <section class="page">
   <h2><span class="n">12</span>Si ça ne marche pas</h2>
-  <div class="cols narrow">
+  <div class="cols tight">
     ${img('relais-arrete')}
     <div>
-      <p>Quand quelque chose bloque, le panneau dit quoi faire. Suivez les étapes, puis cliquez <b class="k">Réessayer</b>.</p>
+      <p>Quand quelque chose bloque, <b>le panneau dit quoi faire</b>, comme sur cet exemple. Suivez les étapes indiquées, puis cliquez <b class="k">Réessayer</b>.</p>
+      <p>Les messages que vous pouvez rencontrer, et la marche à suivre :</p>
+    </div>
+  </div>
+  <div class="after">
       <table>
-        <tr><th>Ce que vous voyez</th><th>Ce qu'il faut faire</th></tr>
+        <tr><th style="width:38%">Ce que vous voyez</th><th>Ce qu'il faut faire</th></tr>
         <tr><td>« Le relais ne répond pas »</td><td>Relancez <b>Demarrer-SAV</b> et laissez la fenêtre noire ouverte.</td></tr>
         <tr><td>« Il manque le jeton » ou « Le relais refuse le jeton »</td><td>Copiez le jeton affiché dans la fenêtre noire, collez-le dans les options (onglet Démarrage), « Enregistrer ».</td></tr>
         <tr><td>« Liste des conversations introuvable »</td><td>Vous n'êtes pas sur la messagerie Whatnot : ouvrez-la.</td></tr>
-        <tr><td>« Rien n'a été envoyé : la conversation affichée n'est plus celle de… »</td><td>Vous avez changé de conversation. Rouvrez le dossier depuis l'onglet « Dossiers ».</td></tr>
+        <tr><td>« Rien n'a été envoyé : la conversation affichée… »</td><td>Vous avez changé de conversation. Rouvrez le dossier depuis l'onglet « Dossiers ».</td></tr>
+        <tr><td>« L'envoi n'a pas abouti »</td><td>Regardez la conversation dans Whatnot. Si le message y est, cliquez « Je l'ai envoyé moi-même » ; sinon envoyez-le depuis le champ de Whatnot, où le texte a été laissé.</td></tr>
+        <tr><td>« L'extension a été mise à jour : rechargez cette page »</td><td>Cliquez « Recharger la page » (ou touche F5). C'est normal après une mise à jour.</td></tr>
         <tr><td>« Colis non vérifié »</td><td>La clé Whatnot n'est pas installée ou a expiré : refaites la partie 11.</td></tr>
         <tr><td>La pastille « SAV » n'apparaît pas</td><td>Rechargez la page (F5). Sinon, vérifiez que l'extension est activée dans chrome://extensions.</td></tr>
       </table>
-    </div>
   </div>
 </section>
 

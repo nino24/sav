@@ -46,6 +46,30 @@ export function isClosing(text) {
   return words.every((word) => CLOSING_WORDS.has(word));
 }
 
+/** Debut de l'apercu, dans la liste Whatnot, quand le dernier message est le votre. */
+const SHOP_PREFIX = /^(moi|vous|you|me)\s*:/i;
+
+/**
+ * Ce que l'apercu d'une ligne de la liste des conversations dit du dernier
+ * message, sans ouvrir la conversation :
+ *   - `shop`     la boutique a ecrit en dernier (« Moi : … ») ;
+ *   - `closing`  le client a ecrit en dernier, un simple « merci » ou un
+ *                partage de live : rien a repondre ;
+ *   - `customer` le client a ecrit en dernier, et ce n'est pas un mot de la fin ;
+ *   - ``         apercu vide : on ne sait pas.
+ * Dans le doute (apercu coupe), c'est `customer` : mieux vaut montrer un
+ * dossier de trop que d'en laisser un sans reponse.
+ */
+export function previewHint(preview) {
+  const text = String(preview ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (SHOP_PREFIX.test(text)) return 'shop';
+  // Un apercu coupe ne dit pas tout : « Merci, mais il manque… ».
+  const cut = /(…|\.\.\.)$/.test(text) || text.length > 60;
+  if (!cut && (isNoise({ text }) || isClosing(text) || isReceiptThanks(text))) return 'closing';
+  return 'customer';
+}
+
 /** La boutique a-t-elle demande quelque chose dans ce message ? */
 export function asksSomething(text) {
   return REQUEST.test(unaccent(text));

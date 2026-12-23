@@ -78,7 +78,7 @@
     els.statusText = h('span', { class: 'sav-status-text', text: 'Connexion…' });
     els.toolsButton = h('button', {
       class: 'sav-icon-btn',
-      title: 'Outils : collecte de l\'historique, diagnostic, coupe-circuit',
+      title: 'Outils : historique, diagnostic, coupe-circuit',
       'aria-label': 'Outils',
       text: '⋯',
       onclick: () => emit('tools'),
@@ -263,7 +263,7 @@
   function navBar(nav, handlers) {
     if (!nav) return null;
     return h('div', { class: 'sav-nav' }, [
-      h('button', { class: 'sav-link', text: '← Dossiers', onclick: () => handlers.onBack?.() }),
+      h('button', { class: 'sav-link', text: '← Liste', title: 'Revenir à la liste des dossiers', onclick: () => handlers.onBack?.() }),
       h('span', { class: 'sav-nav-pos', text: nav.total ? `${nav.position} sur ${nav.total}` : '' }),
       nav.hasNext ? h('button', { class: 'sav-link', text: 'Suivant →', onclick: () => handlers.onNext?.() }) : null,
     ]);
@@ -278,7 +278,7 @@
       h('button', {
         class: 'sav-btn sav-btn-small',
         text: 'Responsable (N+1)',
-        title: 'À faire valider par le responsable',
+        title: 'Passer au responsable (N+1) pour décision',
         onclick: () => handlers.onMark('n1'),
       }),
     ]);
@@ -412,7 +412,7 @@
     // s'il a ete retouche.
     const current = { id: initialId, original: initialText };
 
-    els.textarea = h('textarea', { class: 'sav-textarea', rows: '8', placeholder: 'Écrivez la réponse, ou choisissez un message ci-dessus.' });
+    els.textarea = h('textarea', { class: 'sav-textarea', rows: '3', placeholder: 'Écrivez la réponse, ou choisissez un message ci-dessus.' });
     els.textarea.value = initialText;
     const gapNote = h('div', { class: 'sav-gap-note' });
 
@@ -443,6 +443,30 @@
       ? h('button', { class: 'sav-btn', text: 'Envoyer', title: 'Envoyer et rester sur ce dossier', onclick: () => send({ thenNext: false }) })
       : null;
 
+    const copyButton = h('button', {
+      class: 'sav-btn',
+      text: 'Copier',
+      title: 'Copier le texte pour le coller vous-même',
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(els.textarea.value);
+          flash('Copié dans le presse-papiers');
+        } catch {
+          els.textarea.select();
+          flash('Texte sélectionné : Ctrl+C pour le copier');
+        }
+      },
+    });
+
+    // La zone de texte prend la hauteur de la reponse (dans des bornes) : un
+    // message court ne repousse pas le bouton d'envoi sous l'ecran.
+    const fit = () => {
+      const area = els.textarea;
+      if (!area.isConnected) return;
+      area.style.height = 'auto';
+      area.style.height = `${Math.min(Math.max(area.scrollHeight + 2, 96), 300)}px`;
+    };
+
     const refresh = () => {
       const value = els.textarea.value;
       const gaps = [...value.matchAll(/\[([^\[\]\n]{1,60}) \?\]/g)].map((m) => m[1]);
@@ -455,6 +479,7 @@
       const blocked = !value.trim() || gaps.length > 0;
       sendButton.disabled = blocked;
       if (sendOnly) sendOnly.disabled = blocked;
+      copyButton.disabled = !value.trim();
       sendButton.title = !value.trim() ? 'Aucun texte à envoyer' : gaps.length ? 'Complétez d\'abord les éléments entre crochets' : '';
     };
     els.textarea.addEventListener('input', refresh);
@@ -481,6 +506,7 @@
         els.textarea.value = chosen.text;
         current.id = chosen.id;
         current.original = chosen.text;
+        fit();
         // Message choisi a la main : rappeler ce qu'il suppose verifie.
         condNote.textContent = chosen.condition ? `À vérifier pour ce message : ${chosen.condition}` : '';
         condNote.hidden = !chosen.condition;
@@ -503,7 +529,7 @@
       ]);
       nodes.push(els.countdown);
       nodes.push(
-        h('div', { class: 'sav-actions' }, [
+        h('div', { class: 'sav-actions sav-actions-send' }, [
           h('button', {
             class: 'sav-btn sav-btn-danger',
             text: 'Annuler l\'envoi',
@@ -525,32 +551,17 @@
     } else {
       els.countdown = null;
       nodes.push(
-        h('div', { class: 'sav-actions' }, [
-          sendButton,
-          sendOnly,
-          h('button', {
-            class: 'sav-btn',
-            text: 'Copier',
-            title: 'Copier le texte pour le coller vous-même',
-            onclick: async () => {
-              try {
-                await navigator.clipboard.writeText(els.textarea.value);
-                flash('Copié dans le presse-papiers');
-              } catch {
-                els.textarea.select();
-                flash('Texte sélectionné : Ctrl+C pour le copier');
-              }
-            },
-          }),
-        ]),
+        // Barre d'envoi : reste visible en bas du volet, meme sur petit ecran.
+        h('div', { class: 'sav-actions sav-actions-send' }, [sendButton, sendOnly, copyButton]),
         markRow(handlers),
       );
     }
 
     refresh();
     show('reponse').replaceChildren(...nodes.filter(Boolean));
-    els.panes.reponse.scrollTop = 0;
     expand();
+    fit();
+    els.panes.reponse.scrollTop = 0;
   }
 
   /** Pendant l'envoi : le bouton ne doit pas pouvoir partir deux fois. */
@@ -631,7 +642,7 @@
     show('outils').replaceChildren(
       h('div', { class: 'sav-title', text: 'Outils' }),
       h('ul', { class: 'sav-tools' }, [
-        tool('Collecter l\'historique', 'Relit les conversations déjà lues, sans rien envoyer. Tient le suivi des dossiers à jour.', 'history'),
+        tool('Mettre à jour l\'historique', 'Relit les conversations déjà lues, sans rien envoyer. C\'est l\'étape 1 de « Ma journée ».', 'history'),
         tool('Options et consignes', 'Importer vos messages, exporter les conversations, régler la connexion.', 'options'),
         tool('Vérifier la lecture de la page', 'À utiliser si le panneau ne lit plus les conversations.', 'health'),
         view.calibration ? tool('Calibrer l\'interface', 'Indiquer à la main où se trouvent les messages et le champ de saisie.', 'calibrate') : null,
@@ -794,12 +805,15 @@
   const FOLLOW_TABS = [
     ['todo', 'À traiter', 'Conversations qui attendent une réponse'],
     ['resume', 'À reprendre', 'Dossiers préparés par Claude à partir de votre historique : la réponse est déjà écrite'],
-    ['n1', 'N+1', 'En attente de la décision du responsable'],
+    ['n1', 'Responsable', 'Dossiers passés au responsable (N+1), en attente de sa décision'],
     ['done', 'Traités', 'Dossiers classés'],
   ];
   let followTab = 'todo';
   // Accueil du volet : le parcours de la journee. Les listes s'ouvrent depuis lui.
   let followHome = true;
+
+  /** « 1 dossier », « 3 dossiers ». */
+  const count = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 
   /** « aujourd'hui à 09:12 », « hier », « il y a 3 jours », « jamais ». */
   function when(iso) {
@@ -826,31 +840,38 @@
       renderFollowUp(view, handlers);
     };
     const urgent = groups.resume.filter((item) => item.resume.priorite === 1).length;
-    const count = (n, one, many) => `${n} ${n > 1 ? many : one}`;
-
+    // Lecture de la liste arretee avant la fin : « rien en attente » ne prouve rien.
+    const partial = r.reason === 'stopped';
+    // Le relais compte tous les dossiers passes au responsable, meme ceux qui
+    // ne sont plus dans la partie de la liste qui a ete lue.
+    const waiting = Math.max(groups.n1.length, d.waitingManager || 0);
     const steps = [
       {
         key: 'historique',
         done: Boolean(d.historyToday),
         title: 'Mettre à jour l\'historique',
         text: d.historyAt
-          ? `Dernière mise à jour : ${when(d.historyAt)}.${r.unknown ? ` ${count(r.unknown, 'conversation a', 'conversations ont')} bougé depuis.` : ''}`
+          ? `Dernière mise à jour : ${when(d.historyAt)}.${r.unknown ? ` Reste à relire : ${count(r.unknown, 'conversation', 'conversations')}.` : ''}`
           : 'Pas encore fait sur ce poste. Les conversations non lues ne sont jamais ouvertes.',
         button: d.historyToday ? 'Refaire' : 'Mettre à jour',
         onclick: handlers.onHistory,
       },
       {
         key: 'todo',
-        done: groups.todo.length === 0,
+        done: groups.todo.length === 0 && !partial,
         title: 'Répondre aux nouveaux messages',
-        text: groups.todo.length ? `${count(groups.todo.length, 'conversation attend', 'conversations attendent')} une réponse.` : 'Aucune conversation en attente.',
+        text: groups.todo.length
+          ? `${count(groups.todo.length, 'conversation attend', 'conversations attendent')} une réponse.`
+          : partial
+            ? 'Rien trouvé, mais la liste n\'a été lue qu\'en partie : cliquez « Actualiser ».'
+            : 'Aucune conversation en attente.',
         button: 'Ouvrir',
         onclick: openList('todo'),
       },
       r.consignes || groups.resume.length
         ? {
             key: 'resume',
-            done: groups.resume.length === 0,
+            done: groups.resume.length === 0 && !partial,
             title: 'Reprendre les dossiers préparés',
             text: groups.resume.length
               ? `${count(groups.resume.length, 'dossier', 'dossiers')} avec la réponse déjà écrite${urgent ? `, dont ${count(urgent, 'urgent', 'urgents')}` : ''}.`
@@ -867,14 +888,14 @@
             title: 'Reprendre les dossiers préparés',
             text: 'Aucun fichier de consignes chargé : importez celui que Claude a préparé à partir de votre historique.',
             button: 'Importer',
-            onclick: handlers.onOptions,
+            onclick: () => handlers.onOptions?.('consignes'),
           },
       {
         key: 'rapport',
         done: Boolean(d.reportToday),
         title: 'Envoyer le rapport au responsable',
-        text: `${count(d.sentToday || 0, 'réponse envoyée', 'réponses envoyées')} aujourd'hui · ${count(groups.n1.length, 'dossier attend', 'dossiers attendent')} sa décision.${d.reportToday ? ` Rapport préparé ${when(d.reportAt)}.` : ''}`,
-        button: d.reportToday ? 'Revoir' : 'Préparer',
+        text: `${count(d.sentToday || 0, 'réponse envoyée', 'réponses envoyées')} aujourd'hui · ${count(waiting, 'dossier attend', 'dossiers attendent')} sa décision.${d.reportToday ? ` Rapport copié ou envoyé ${when(d.reportAt)}.` : ''}`,
+        button: d.reportToday ? 'Refaire' : 'Préparer',
         onclick: handlers.onReport,
       },
     ];
@@ -899,7 +920,7 @@
           ]),
         ),
       ),
-      next ? null : h('div', { class: 'sav-card sav-card-ok', text: 'Journée à jour : tout est traité et le rapport est prêt. 🎉' }),
+      next ? null : h('div', { class: 'sav-card sav-card-ok', text: 'Journée à jour : tout est traité et le rapport est transmis. 🎉' }),
       h('div', { class: 'sav-day-week' }, [
         h('div', { class: 'sav-step-body' }, [
           h('div', { class: 'sav-step-title', text: 'Une fois par semaine : faire analyser l\'historique par Claude' }),
@@ -908,7 +929,7 @@
             text: `Dernier export : ${when(d.exportAt)} · consignes importées : ${d.consignes ? when(d.consignes.importedAt) : 'jamais'}.`,
           }),
         ]),
-        h('button', { class: 'sav-btn sav-btn-small', text: 'Exporter', title: 'Ouvrir les options : export CSV puis import du fichier de Claude', onclick: handlers.onOptions }),
+        h('button', { class: 'sav-btn sav-btn-small', text: 'Exporter', title: 'Ouvrir les options : export CSV puis import du fichier de Claude', onclick: () => handlers.onOptions?.('suivi') }),
       ]),
       h('div', { class: 'sav-foot' }, [
         h('span', {}, [
@@ -916,8 +937,14 @@
           h('span', { text: ' · ' }),
           h('button', { class: 'sav-link', text: `Traités (${groups.done.length})`, onclick: openList('done') }),
         ]),
-        h('button', { class: 'sav-btn sav-btn-small', text: 'Actualiser', onclick: handlers.onRefresh }),
+        h('button', { class: 'sav-btn sav-btn-small', text: 'Actualiser', title: 'Relire la liste des conversations Whatnot', onclick: handlers.onRefresh }),
       ]),
+      r.readAt
+        ? h('p', {
+            class: 'sav-muted sav-small sav-read-at',
+            text: `Liste des conversations lue à ${new Date(r.readAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${partial ? ', en partie seulement' : ''}. Elle est relue d'elle-même au bout d'un quart d'heure.`,
+          })
+        : null,
     ];
     return nodes;
   }
@@ -933,7 +960,8 @@
     if (item.kind === 'unanswered') return 'Le client attend votre réponse';
     if (item.kind === 'check') return 'Répondu, mais le client avait relancé : à vérifier';
     if (item.kind === 'awaiting_customer') return 'Vous attendez sa réponse';
-    if (item.kind === 'unknown') return 'A bougé depuis la dernière collecte';
+    if (item.kind === 'moved') return 'Le client a écrit en dernier';
+    if (item.kind === 'unknown') return 'A bougé depuis la dernière mise à jour';
     if (item.kind === 'answered') return 'Répondu';
     return 'Clos';
   }
@@ -946,7 +974,7 @@
     const small = (text, mark, title) =>
       h('button', { class: 'sav-btn sav-btn-small', text, title, onclick: stop(() => handlers.onMark(item, mark)) });
     const actions = [];
-    if (tab === 'todo' || tab === 'resume' || tab === 'waiting') actions.push(small('Traité', 'traite', 'Classer sans répondre'), small('N+1', 'n1', 'À faire valider par le responsable'));
+    if (tab === 'todo' || tab === 'resume' || tab === 'waiting') actions.push(small('Traité', 'traite', 'Classer sans répondre'), small('Responsable', 'n1', 'Passer au responsable (N+1) pour décision'));
     else if (tab === 'n1') actions.push(small('Traité', 'traite'), small('À traiter', 'a_traiter', 'Remettre dans les dossiers à traiter'));
     else actions.push(small('À traiter', 'a_traiter', 'Remettre dans les dossiers à traiter'));
 
@@ -962,9 +990,11 @@
         h('span', { class: 'sav-follow-actions' }, actions),
       ]),
     ];
-    if (item.resume?.raison) lines.push(h('span', { class: 'sav-follow-state', text: item.resume.raison }));
+    // Un dossier classe n'a plus rien a signaler : sa ligne reste courte.
+    const live = tab !== 'done';
+    if (live && item.resume?.raison) lines.push(h('span', { class: 'sav-follow-state', text: item.resume.raison }));
     // Etat du colis, lu chez Whatnot : visible sans ouvrir le dossier.
-    if (item.parcel?.text) {
+    if (live && item.parcel?.text) {
       lines.push(
         h('span', { class: 'sav-follow-parcel' }, [
           h('span', { class: `sav-state sav-state-${item.parcel.state || 'unknown'}`, text: 'Colis' }),
@@ -973,8 +1003,8 @@
       );
       if (item.parcel.alert) lines.push(h('span', { class: 'sav-follow-check', text: item.parcel.alert }));
     }
-    if (item.resume?.verification) lines.push(h('span', { class: 'sav-follow-check', text: `À vérifier : ${item.resume.verification}` }));
-    if (item.blocked?.date_limite_whatnot) {
+    if (live && item.resume?.verification) lines.push(h('span', { class: 'sav-follow-check', text: `À vérifier : ${item.resume.verification}` }));
+    if (live && item.blocked?.date_limite_whatnot) {
       lines.push(h('span', { class: 'sav-follow-check', text: `Limite Whatnot : ${item.blocked.date_limite_whatnot}` }));
     }
     if (item.mark?.stale) lines.push(h('span', { class: 'sav-follow-check', text: 'Le client a réécrit depuis' }));
@@ -1036,7 +1066,7 @@
     } else if (view.phase === 'running') {
       nodes.push(
         h('p', { text: 'Lecture de la liste des conversations…' }),
-        h('p', { class: 'sav-muted', text: `${view.seen || 0} conversation(s) vues. Aucune n'est ouverte.` }),
+        h('p', { class: 'sav-muted', text: `${count(view.seen || 0, 'conversation vue', 'conversations vues')}. Aucune n'est ouverte.` }),
         h('div', { class: 'sav-actions' }, [h('button', { class: 'sav-btn', text: 'Arrêter', onclick: handlers.onStop })]),
       );
     } else {
@@ -1067,16 +1097,25 @@
         h(
           'div',
           { class: 'sav-tabs' },
+          // Libelle au-dessus, nombre en dessous : quatre colonnes egales, qui
+          // tiennent dans le volet quel que soit le nombre de dossiers.
           tabs.map(([key, label, title]) =>
-            h('button', {
-              class: `sav-tab${followTab === key ? ' sav-tab-on' : ''}`,
-              title,
-              text: `${label} (${groups[key].length})`,
-              onclick: () => {
-                followTab = key;
-                renderFollowUp(view, handlers);
+            h(
+              'button',
+              {
+                class: `sav-tab${followTab === key ? ' sav-tab-on' : ''}${groups[key].length ? '' : ' sav-tab-zero'}`,
+                title,
+                'data-tab': key,
+                'data-count': String(groups[key].length),
+                'aria-pressed': followTab === key ? 'true' : 'false',
+                'aria-label': `${label} : ${groups[key].length}`,
+                onclick: () => {
+                  followTab = key;
+                  renderFollowUp(view, handlers);
+                },
               },
-            }),
+              [h('span', { class: 'sav-tab-label', text: label }), h('span', { class: 'sav-tab-count', text: String(groups[key].length) })],
+            ),
           ),
         ),
       );
@@ -1086,7 +1125,7 @@
       if (!list.length) {
         const EMPTY = {
           todo: groups.resume.length
-            ? `Aucune nouvelle conversation en attente. ${groups.resume.length} dossier(s) à reprendre dans l'onglet voisin.`
+            ? `Aucune nouvelle conversation en attente. ${count(groups.resume.length, 'dossier', 'dossiers')} à reprendre dans l'onglet voisin.`
             : 'Rien à traiter pour l\'instant. 🎉',
           resume: r.missingList?.length
             ? 'Aucun dossier à reprendre n\'a été retrouvé dans la liste des conversations.'
@@ -1107,7 +1146,7 @@
         if ((followTab === 'todo' || followTab === 'resume') && list.length > 1) {
           nodes.push(
             h('div', { class: 'sav-foot sav-sort' }, [
-              h('span', { text: followTab === 'resume' ? 'Les plus urgents (P1) en premier.' : 'Cliquez un dossier pour l\'ouvrir.' }),
+              h('span', { text: followTab === 'resume' ? 'Les plus urgents d\'abord : P1, puis P2, P3.' : 'Cliquez un dossier pour l\'ouvrir.' }),
               h('button', {
                 class: 'sav-link',
                 title: 'Changer l\'ordre de la liste',
@@ -1139,7 +1178,7 @@
         nodes.push(
           h('div', { class: 'sav-foot' }, [
             h('span', { text: 'État des colis non vérifié : la clé Whatnot n\'est pas installée sur ce poste.' }),
-            h('button', { class: 'sav-link', text: 'Comment faire', onclick: handlers.onOptions }),
+            h('button', { class: 'sav-link', text: 'Comment faire', onclick: () => handlers.onOptions?.('demarrage') }),
           ]),
         );
       }
@@ -1155,12 +1194,16 @@
       const REASONS = { stopped: ' (lecture arrêtée)', horizon: ' (3 derniers mois)', max: ' (les plus récentes)' };
       nodes.push(
         h('div', { class: 'sav-foot' }, [
-          h('span', { text: `${r.seen} conversation(s) lues${REASONS[r.reason] || ''}` }),
+          h('span', {
+            text: `${count(r.seen, 'conversation parcourue', 'conversations parcourues')} dans la liste Whatnot${REASONS[r.reason] || ''}, sans en ouvrir aucune.`,
+          }),
           h('button', { class: 'sav-btn sav-btn-small', text: 'Actualiser', onclick: handlers.onRefresh }),
         ]),
         r.unknown
           ? h('div', { class: 'sav-foot' }, [
-              h('span', { text: `${r.unknown} conversation(s) ont bougé depuis la dernière collecte : leur état n'est pas connu.` }),
+              h('span', {
+                text: `${count(r.unknown, 'autre conversation n\'est pas', 'autres conversations ne sont pas')} à jour dans l'historique.`,
+              }),
               h('button', { class: 'sav-link', text: 'Mettre à jour', onclick: handlers.onHistory }),
             ])
           : null,
@@ -1195,7 +1238,26 @@
     area.value = view.text;
     const names = h('input', { type: 'checkbox', id: 'sav-report-names' });
     names.checked = view.withNames;
-    names.addEventListener('change', () => handlers.onNames?.(names.checked));
+    names.addEventListener('change', () => {
+      // Le texte est recompose : ne pas perdre en silence ce qui a ete ajoute.
+      if (area.value !== view.text && !window.confirm('Le rapport va être recomposé : ce que vous avez ajouté à la main sera perdu. Continuer ?')) {
+        names.checked = !names.checked;
+        return;
+      }
+      handlers.onNames?.(names.checked);
+    });
+    // L'adresse est mise telle quelle dans le lien (un « @ » encode n'est pas
+    // compris par toutes les messageries) : on n'accepte donc qu'une adresse simple.
+    const email = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(view.email || '') ? view.email : '';
+    // Dans un nouvel onglet : avec une messagerie web (Gmail…), ouvrir le lien
+    // dans celui-ci ferait quitter Whatnot.
+    const openMail = (href) => {
+      const link = document.createElement('a');
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.click();
+    };
 
     const copy = async () => {
       try {
@@ -1206,41 +1268,57 @@
         return false;
       }
     };
-    pane.replaceChildren(
+    const nodes = [
       back,
       title,
       h('p', {
         class: 'sav-muted sav-small',
-        text: `${s.sent} réponse(s) envoyée(s), ${s.classified} classé(s) sans réponse, ${s.waiting} dossier(s) à décider. Vous pouvez compléter le texte avant de l'envoyer.`,
+        text: `${count(s.sent, 'réponse envoyée', 'réponses envoyées')}, ${count(s.classified, 'dossier classé', 'dossiers classés')} sans réponse, ${count(s.waiting, 'dossier', 'dossiers')} à décider. Vous pouvez compléter le texte avant de l'envoyer.`,
       }),
       area,
-      h('label', { class: 'sav-report-names', for: 'sav-report-names' }, [names, h('span', { text: 'Nommer les clients par leur pseudo Whatnot' })]),
+      h('label', { class: 'sav-report-names', for: 'sav-report-names', title: 'Sans les pseudos, les dossiers sont désignés par une référence et l\'état des colis n\'est pas joint' }, [
+        names,
+        h('span', { text: 'Nommer les clients par leur pseudo (et joindre l\'état de leur colis)' }),
+      ]),
       h('div', { class: 'sav-actions' }, [
         h('button', {
           class: 'sav-btn sav-btn-primary sav-btn-wide',
           text: 'Copier le rapport',
-          onclick: async () => flash((await copy()) ? 'Rapport copié : collez-le dans votre e-mail' : 'Texte sélectionné : Ctrl+C pour le copier'),
+          onclick: async () => {
+            const copied = await copy();
+            flash(copied ? 'Rapport copié : collez-le dans votre e-mail' : 'Texte sélectionné : Ctrl+C pour le copier');
+            if (copied) handlers.onShared?.('copy');
+          },
         }),
         h('button', {
           class: 'sav-btn',
           text: 'Ouvrir un e-mail',
-          title: view.email ? `À : ${view.email}` : 'Adresse du responsable : à régler dans les options',
+          title: email ? `À : ${email}` : 'Sans adresse enregistrée : vous la saisirez dans l\'e-mail',
           onclick: async () => {
             // Un lien « mailto » trop long est coupe par certaines messageries :
             // au-dela, le texte est copie et il reste a le coller.
-            const head = `mailto:${encodeURIComponent(view.email || '')}?subject=${encodeURIComponent(view.subject)}`;
+            const head = `mailto:${email}?subject=${encodeURIComponent(view.subject)}`;
             const full = `${head}&body=${encodeURIComponent(area.value)}`;
-            if (full.length <= 1900) window.open(full, '_self');
+            if (full.length <= 1900) openMail(full);
             else {
               const copied = await copy();
-              window.open(`${head}&body=${encodeURIComponent('(Collez ici le rapport : Ctrl+V)')}`, '_self');
+              openMail(`${head}&body=${encodeURIComponent('(Collez ici le rapport : Ctrl+V)')}`);
               flash(copied ? 'Rapport copié : collez-le dans l\'e-mail (Ctrl+V)' : 'Copiez le texte puis collez-le dans l\'e-mail');
             }
+            handlers.onShared?.('mail');
           },
         }),
       ]),
+      email
+        ? null
+        : h('p', { class: 'sav-muted sav-small' }, [
+            h('span', { text: 'Adresse du responsable non enregistrée : vous la saisirez dans l\'e-mail. ' }),
+            h('button', { class: 'sav-link', text: 'L\'enregistrer une fois pour toutes', onclick: () => handlers.onOptions?.('demarrage') }),
+          ]),
       h('p', { class: 'sav-muted sav-small', text: 'L\'outil n\'envoie aucun e-mail : c\'est vous qui l\'envoyez. Le rapport n\'est pas enregistré.' }),
-    );
+    ];
+    // Sans filtre, une ligne absente (null) s'afficherait en toutes lettres.
+    pane.replaceChildren(...nodes.filter(Boolean));
     expand();
   }
 
@@ -1281,7 +1359,11 @@
 
   function renderHarvest(view, handlers = {}) {
     clearCountdown();
-    const nodes = [toolsBack(), h('div', { class: 'sav-title', text: 'Collecter l\'historique' })];
+    // Lancee depuis « Ma journée » (etape 1), on y revient ; sinon, aux outils.
+    const back = view.home
+      ? h('div', { class: 'sav-nav' }, [h('button', { class: 'sav-link', text: '← Ma journée', onclick: () => handlers.onHome?.() })])
+      : toolsBack();
+    const nodes = [view.phase === 'running' ? null : back, h('div', { class: 'sav-title', text: 'Mettre à jour l\'historique' })];
 
     if (view.phase === 'running') {
       nodes.push(
@@ -1305,13 +1387,13 @@
         view.status
           ? h('p', {
               class: 'sav-muted',
-              text: `Au total : ${view.status.threads} conversation(s), du ${day(view.status.firstAt)} au ${day(view.status.lastAt)}.`,
+              text: `Au total : ${count(view.status.threads, 'conversation', 'conversations')}, du ${day(view.status.firstAt)} au ${day(view.status.lastAt)}.`,
             })
           : null,
         h('p', { class: 'sav-muted', text: 'Le suivi des dossiers est à jour avec ce qui vient d\'être lu.' }),
         h('div', { class: 'sav-actions' }, [
-          h('button', { class: 'sav-btn sav-btn-primary', text: 'Voir les dossiers', onclick: handlers.onDossiers }),
-          h('button', { class: 'sav-btn', text: 'Reprendre la collecte', onclick: handlers.onBack }),
+          h('button', { class: 'sav-btn sav-btn-primary', text: 'Voir les dossiers', title: 'Retour à « Ma journée », étape 2', onclick: handlers.onDossiers }),
+          h('button', { class: 'sav-btn', text: 'Relancer', title: 'Refaire une mise à jour', onclick: handlers.onBack }),
         ]),
       );
     } else {
@@ -1329,21 +1411,25 @@
       const preview = view.preview;
       nodes.push(
         h('p', {
-          text: 'Relit vos conversations déjà lues pour tenir le suivi des dossiers à jour et alimenter les exports. À relancer de temps en temps : seules les conversations qui ont changé sont relues.',
+          text: 'L\'outil relit vos conversations déjà lues (c\'est la « collecte ») pour savoir qui attend une réponse, et depuis quand. À faire une fois par jour : seules les conversations qui ont changé sont relues, cela prend quelques minutes.',
         }),
         h('p', {
           class: 'sav-muted',
           text:
             status && status.threads
-              ? `Déjà collecté : ${status.threads} conversation(s), ${status.messages} messages, du ${day(status.firstAt)} au ${day(status.lastAt)}. La collecte reprend sans les relire.`
+              ? `Déjà collecté : ${count(status.threads, 'conversation', 'conversations')}, ${count(status.messages, 'message', 'messages')}, du ${day(status.firstAt)} au ${day(status.lastAt)}. La mise à jour reprend sans les relire.`
               : 'Rien n\'a encore été collecté.',
         }),
+        // Rouge seulement quand rien n'est lu. Une conversation ou un seul des
+        // deux a ecrit (nouveau message d'un client) est normale : pas d'alarme.
         preview
           ? h('p', {
-              class: preview.messages && preview.fromShop && preview.fromCustomer ? 'sav-ok' : 'sav-ko',
+              class: !preview.messages ? 'sav-ko' : preview.fromShop && preview.fromCustomer ? 'sav-ok' : 'sav-muted',
               text: preview.messages
-                ? `Essai sur la conversation ouverte : ${preview.messages} messages lus (${preview.fromCustomer} du client, ${preview.fromShop} de la boutique), dates reconnues sur ${Math.round(preview.datedShare * 100)} %.`
-                : 'Essai sur la conversation ouverte : aucun message lu. Ne lancez pas la collecte : envoyez le rapport de structure (Outils, « Vérifier la lecture de la page »).',
+                ? `Essai sur la conversation ouverte : ${count(preview.messages, 'message lu', 'messages lus')} (${preview.fromCustomer} du client, ${preview.fromShop} de la boutique), dates reconnues sur ${Math.round(preview.datedShare * 100)} %.${
+                    preview.fromShop && preview.fromCustomer ? '' : ' Pour vérifier aussi la lecture de vos propres messages, ouvrez une conversation où vous avez déjà répondu.'
+                  }`
+                : 'Essai sur la conversation ouverte : aucun message lu. Ne lancez pas la mise à jour : envoyez le rapport de structure (Outils, « Vérifier la lecture de la page »).',
             })
           : h('p', { class: 'sav-muted', text: 'Ouvrez une conversation pour vérifier la lecture avant de lancer.' }),
         preview && preview.messages && preview.datedShare === 0
@@ -1375,7 +1461,7 @@
         h('div', { class: 'sav-actions' }, [
           h('button', {
             class: 'sav-btn sav-btn-primary',
-            text: status && status.threads ? 'Reprendre la collecte' : 'Lancer la collecte',
+            text: 'Lancer la mise à jour',
             onclick: () =>
               handlers.onStart({
                 months: Number(els.harvestMonths.value),
@@ -1445,7 +1531,7 @@
             copyTracking(order),
           ]),
         ),
-        data.more ? h('div', { class: 'sav-muted sav-order-origin', text: `… et ${data.more} commande(s) plus ancienne(s).` }) : null,
+        data.more ? h('div', { class: 'sav-muted sav-order-origin', text: `… et ${count(data.more, 'commande plus ancienne', 'commandes plus anciennes')}.` }) : null,
         h('div', {
           class: 'sav-muted sav-order-origin',
           text: data.stale ? 'Whatnot ne répond pas : dernier état connu.' : `Suivi relu chez Whatnot à ${time}.`,
@@ -1456,8 +1542,17 @@
     if (!data.error && data.orders.length) {
       for (const el of wrap.querySelectorAll(':scope > .sav-order, :scope > .sav-order-parcel, :scope > .sav-order-origin, :scope > .sav-order-tools > .sav-order-copy')) el.hidden = true;
     }
-    wrap.querySelector('.sav-order-live')?.remove();
-    wrap.appendChild(h('div', { class: 'sav-order-live' }, nodes.filter(Boolean)));
+    const previous = wrap.querySelector('.sav-order-live');
+    if (data.error && previous) {
+      // Une relecture qui echoue ne doit pas effacer ce qui avait ete lu.
+      previous.querySelector('.sav-order-error')?.remove();
+      previous.appendChild(
+        h('div', { class: 'sav-ko sav-order-origin sav-order-error', text: `Actualisation impossible : ${data.error}. Ci-dessus, le dernier état lu.` }),
+      );
+    } else {
+      previous?.remove();
+      wrap.appendChild(h('div', { class: 'sav-order-live' }, nodes.filter(Boolean)));
+    }
     button.disabled = false;
     button.textContent = 'Actualiser le suivi';
   }
@@ -1497,7 +1592,7 @@
         lines.push(
           h('div', {
             class: 'sav-order-line sav-muted',
-            text: `Colis regroupé avec ${order.siblingOrders} autre(s) commande(s)`,
+            text: `Colis regroupé avec ${count(order.siblingOrders, 'autre commande', 'autres commandes')}`,
           }),
         );
       }
@@ -1524,7 +1619,7 @@
       wrap.appendChild(
         h('div', { class: 'sav-order-off' }, [
           h('span', { text: 'Colis non vérifié : le suivi Whatnot n\'est pas branché sur ce poste.' }),
-          handlers.onOptions ? h('button', { class: 'sav-link', text: 'Comment faire', onclick: handlers.onOptions }) : null,
+          handlers.onOptions ? h('button', { class: 'sav-link', text: 'Comment faire', onclick: () => handlers.onOptions?.('demarrage') }) : null,
         ]),
       );
       return wrap;

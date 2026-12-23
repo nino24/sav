@@ -44,11 +44,11 @@ const CONFIG_LABELS = {
   autoSendEnabled: 'Envoi automatique',
   autoSendIntents: 'Demandes envoyées seules',
   minConfidence: 'Confiance minimale',
-  minSentiment: 'Sentiment plancher',
-  maxAutoSendsPerHour: 'Quota horaire',
-  maxAutoRepliesPerThread: 'Réponses auto max par fil',
-  maxAutoOrderValue: 'Plafond montant commande',
-  autoSendDelayMs: 'Délai avant envoi (ms)',
+  minSentiment: 'Humeur minimale du client (de -2 à 2)',
+  maxAutoSendsPerHour: 'Envois automatiques par heure, au plus',
+  maxAutoRepliesPerThread: 'Réponses automatiques par conversation, au plus',
+  maxAutoOrderValue: 'Montant de commande au-delà duquel rien ne part seul',
+  autoSendDelayMs: 'Délai avant un envoi automatique',
   supportedLanguages: 'Langues acceptées',
   sellerName: 'Signature',
   shopName: 'Boutique',
@@ -56,21 +56,43 @@ const CONFIG_LABELS = {
   model: 'Modèle',
 };
 
-async function loadRemote() {
+/** Valeur d'un reglage, dite en clair : « oui », « 15 secondes », le nom des demandes. */
+function configValue(key, config, intents = {}) {
+  const value = config[key];
+  if (key === 'killSwitch') return value ? 'activé : rien ne part seul' : 'désactivé';
+  if (key === 'autoSendEnabled') {
+    if (config.consignes) return 'non : avec vos consignes, tout est proposé en brouillon';
+    return value ? 'oui, pour les demandes simples ci-dessous' : 'non : tout est proposé en brouillon';
+  }
+  if (key === 'autoSendIntents') return value.map((id) => intents[id] || id).join(', ') || '—';
+  if (key === 'minConfidence') return `${Math.round(Number(value) * 100)} %`;
+  if (key === 'autoSendDelayMs') return `${Math.round(Number(value) / 1000)} secondes`;
+  if (key === 'maxAutoOrderValue') return `${value} €`;
+  if (key === 'supportedLanguages') return value.map((code) => ({ fr: 'français', en: 'anglais', es: 'espagnol' }[code] || code)).join(', ');
+  if (typeof value === 'boolean') return value ? 'oui' : 'non';
+  return Array.isArray(value) ? value.join(', ') : String(value);
+}
+
+/** Tableau des reglages du relais. Relu apres un import : les consignes changent ce qui part seul. */
+async function loadConfigTable() {
   const config = await send('getConfig');
   if (config.ok) {
+    // Les demandes sont nommees comme dans le panneau, pas par leur code.
+    const replies = await send('replies');
+    const intents = replies.ok ? replies.data.intents || {} : {};
     fillTable(
       $('configTable'),
       Object.entries(CONFIG_LABELS)
         .filter(([key]) => config.data[key] !== undefined && config.data[key] !== '')
-        .map(([key, label]) => [
-          label,
-          Array.isArray(config.data[key]) ? config.data[key].join(', ') : String(config.data[key]),
-        ]),
+        .map(([key, label]) => [label, configValue(key, config.data, intents)]),
     );
   } else {
     fillTable($('configTable'), [['Erreur', config.error]]);
   }
+}
+
+async function loadRemote() {
+  await loadConfigTable();
 
   loadReplies(editor.current?.id);
 
@@ -117,6 +139,14 @@ function initTabs() {
     button.addEventListener('click', () => showTab(button.dataset.tab));
   }
   showTab(location.hash.slice(1), { remember: false });
+  // Ouverte depuis le panneau (« Importer », « Exporter ») : aller droit au
+  // bon onglet, que la page vienne de s'ouvrir ou qu'elle l'ait deja ete.
+  send('optionsTab').then((res) => {
+    if (res?.ok && res.data?.tab) showTab(res.data.tab);
+  });
+  chrome.runtime.onMessage?.addListener((message) => {
+    if (message?.action === 'showOptionsTab') showTab(message.tab);
+  });
 }
 
 // ------------------------------------------------------------ etat d'ensemble
@@ -172,7 +202,7 @@ async function loadChecklist() {
     if (history.ok && history.data.threads) {
       add('ok', 'Historique', `${history.data.threads} conversation(s) collectée(s)${history.data.lastAt ? `, jusqu'au ${dayOf(history.data.lastAt)}` : ''}.`, ['Exporter', 'suivi']);
     } else {
-      add('warn', 'Historique', 'Aucune collecte sur ce poste. Sur la messagerie Whatnot : panneau « SAV », bouton « ⋯ », « Collecter l\'historique ».');
+      add('warn', 'Historique', 'Aucune collecte sur ce poste. Sur la messagerie Whatnot : panneau « SAV », « Ma journée », étape 1 « Mettre à jour l\'historique ».');
     }
   }
 
@@ -775,15 +805,17 @@ function initConsignes() {
     say(`Consignes importées (${file.name}).`, 'ok');
     renderConsignes(res.data);
     loadChecklist();
+    loadConfigTable();
     return undefined;
   });
   $('consignesReset').addEventListener('click', async () => {
-    if (!window.confirm('Retirer les consignes ? L\'outil reviendra aux réponses enregistrées. Les états « traité » et « N+1 » sont conservés.')) return;
+    if (!window.confirm('Retirer les consignes ? L\'outil reviendra aux réponses enregistrées. Les dossiers classés « Traité » ou passés au responsable le restent.')) return;
     const res = await send('consignesReset');
     if (!res.ok) return say(`Échec : ${res.error}`, 'ko');
     say('Consignes retirées.');
     renderConsignes(res.data);
     loadChecklist();
+    loadConfigTable();
   });
   loadConsignes();
 }

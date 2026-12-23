@@ -27,7 +27,7 @@ import { ProposalStore } from './proposals.js';
 import { runAnalysis, lastAnalysis } from './analysis-run.js';
 import { redact } from '../core/redact.js';
 import { scrubMessage, parseAge } from '../core/history.js';
-import { followUp } from '../core/followup.js';
+import { followUp, previewHint } from '../core/followup.js';
 import { buildReport, localDay } from '../core/report.js';
 import { conversationsCsv, repliesCsv, readJournal, shortId } from './export.js';
 import { ConsignesStore, MARKS } from './consignes.js';
@@ -292,7 +292,11 @@ async function handle(req, res) {
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 400) : [];
       const nowMs = Date.now();
       return send(res, 200, {
-        rows: history.followLookup(rows, nowMs).map((row, index) => publicLookup(row, rows[index]?.name, nowMs)),
+        rows: history.followLookup(rows, nowMs).map((row, index) => ({
+          ...publicLookup(row, rows[index]?.name, nowMs),
+          // Qui a ecrit en dernier, d'apres l'apercu de la liste (« nom | apercu »).
+          hint: previewHint(listPreview(rows[index])),
+        })),
         consignes: Boolean(consignes.get()),
         whatnotApi: Boolean(catalog.configured),
       });
@@ -327,6 +331,39 @@ async function handle(req, res) {
       return send(res, 200, await dayView(current));
     case 'POST /v1/report':
       return dayReport(req, res, current);
+    case 'POST /v1/report/done': {
+      // Le salarie a copie le rapport ou ouvert l'e-mail : c'est la qu'il compte comme fait.
+      // Au journal : des chiffres seulement, jamais le texte du rapport.
+      const body = await readJson(req);
+      const n = (value) => Math.max(0, Math.min(100000, Math.floor(Number(value) || 0)));
+      const summary = body.summary && typeof body.summary === 'object' ? body.summary : {};
+      await store.record({
+        type: 'report',
+        at: new Date().toISOString(),
+        day: localDay(Date.now(), current.timeZone),
+        via: body.via === 'mail' ? 'mail' : 'copy',
+        sent: n(summary.sent),
+        classified: n(summary.classified),
+        waiting: n(summary.waiting),
+      });
+      return send(res, 200, { ok: true });
+    }
+    case 'POST /v1/history/done': {
+      // Fin d'une collecte : meme si rien de nouveau n'a ete lu, l'historique
+      // est a jour a cet instant. Des compteurs seulement, aucun contenu.
+      const body = await readJson(req);
+      const n = (value) => Math.max(0, Math.min(100000, Math.floor(Number(value) || 0)));
+      await store.record({
+        type: 'history_run',
+        at: new Date().toISOString(),
+        reason: ['window', 'end_of_list', 'max', 'stopped', 'guard'].includes(body.reason) ? body.reason : 'error',
+        read: n(body.read),
+        saved: n(body.saved),
+        alreadyKnown: n(body.alreadyKnown),
+        unread: n(body.unread),
+      });
+      return send(res, 200, { ok: true });
+    }
     case 'GET /v1/followup':
       return send(res, 200, { ...followUp(history.all(), Date.now(), { months: Number(url.searchParams.get('months')) || 6 }), unread });
     case 'GET /v1/export': {
@@ -516,6 +553,13 @@ function parcelSummary(active, nowMs) {
 
 const parcelFor = (name, nowMs) => parcelSummary(activeOrderFor(name), nowMs);
 
+/** Apercu du dernier message dans une ligne de la liste : la cle est « nom | apercu ». */
+function listPreview(row) {
+  const key = String(row?.key || '').slice(0, 400);
+  const cut = key.indexOf(' | ');
+  return cut >= 0 ? key.slice(cut + 3) : '';
+}
+
 /** Ce que le navigateur recoit pour une ligne de la liste : jamais l'empreinte entiere. */
 function publicLookup(row, name = '', nowMs = Date.now()) {
   const { threadKey, listKey, ...rest } = row;
@@ -593,9 +637,11 @@ async function dayView(current) {
   const timeZone = current.timeZone;
   const today = localDay(nowMs, timeZone);
   const entries = await readJournal(store.AUDIT_PATH);
-  let historyAt = '';
-  for (const thread of history.all()) if ((thread.harvestedAt || '') > historyAt) historyAt = thread.harvestedAt;
   const last = (type, test = () => true) => [...entries].reverse().find((entry) => entry.type === type && test(entry))?.at || '';
+  // Derniere collecte menee a son terme (meme sans rien de nouveau a lire),
+  // ou a defaut la conversation collectee le plus recemment.
+  let historyAt = last('history_run', (entry) => ['window', 'end_of_list', 'max'].includes(entry.reason));
+  for (const thread of history.all()) if ((thread.harvestedAt || '') > historyAt) historyAt = thread.harvestedAt;
   const sentToday = entries.filter(
     (entry) => entry.type === 'outcome' && (entry.status === 'sent' || entry.status === 'sent_edited') && localDay(entry.at, timeZone) === today,
   ).length;
@@ -646,7 +692,7 @@ async function dayReport(req, res, current) {
     counts,
     names,
   });
-  await store.record({ type: 'report', at: new Date(nowMs).toISOString(), day: report.day, ...report.summary });
+  // Afficher le rapport ne le rend pas « fait » : voir /v1/report/done.
   return send(res, 200, report);
 }
 
@@ -702,7 +748,14 @@ async function playbookTriage({ res, playbook, thread, threadId, order, resoluti
   const draft = buildDraft(playbook, choice, { thread, order, nowMs, timeZone: current.timeZone });
   const cause = llmError ? llmCause(llmError) : null;
   const reasons = [...choice.reasons];
-  if (cause) reasons.push(`Message choisi par mots-clés (${LLM_CAUSE_LABELS[cause]}) : à relire.`);
+  if (cause) {
+    // Sans message retenu, annoncer « message choisi » contredirait l'ecran.
+    reasons.push(
+      draft.text
+        ? `Message choisi par mots-clés (${LLM_CAUSE_LABELS[cause]}) : à relire.`
+        : `Aucun message reconnu par mots-clés (${LLM_CAUSE_LABELS[cause]}) : choisissez-le dans la liste, ou écrivez la réponse.`,
+    );
+  }
   if (draft.mode === 'auto') reasons.push('Cas simple : brouillon tant que l\'envoi automatique n\'est pas ouvert.');
 
   const decision = {
@@ -732,7 +785,7 @@ async function playbookTriage({ res, playbook, thread, threadId, order, resoluti
   };
 
   const decisionId = randomUUID();
-  store.stashPending(decisionId, { threadId, action: decision.action, intent: decision.intent });
+  store.stashPending(decisionId, { threadId, action: decision.action, intent: decision.intent, pseudo: thread.customerName });
   await store.record({
     type: 'decision',
     decisionId,
@@ -779,7 +832,10 @@ async function resumeCase(req, res, current) {
   // numero de commande. Le texte n'est ni garde ni journalise.
   const customerText = String(body.text || '').slice(0, 20000);
   const resolution = await resolveSafely({ customerName: thread.customerName, text: customerText });
-  const order = resolution.order || {};
+  // Une commande seulement citee par son numero (peut-etre mal tape) ne remplit
+  // rien : la reponse garde ses trous tant qu'elle n'est pas rattachee.
+  const cited = Boolean(resolution.order?.reference) && resolution.order.verified === false;
+  const order = resolution.order && !cited ? resolution.order : {};
   // La reponse a ete ecrite d'apres l'export : les donnees de la commande
   // (transporteur, etat du suivi) sont celles d'aujourd'hui.
   const filled = fillText(entry.reponse, playbookValues({ thread, order, nowMs, timeZone: current.timeZone, text: customerText }));
@@ -792,6 +848,7 @@ async function resumeCase(req, res, current) {
       entry.raison,
       row.unchanged ? null : 'La conversation a bougé depuis la collecte : relire le fil avant d\'envoyer.',
       parcel ? `Colis vérifié à l'instant auprès de Whatnot : ${parcel}.` : null,
+      cited ? 'Commande retrouvée par son numéro : confirmez qu\'elle est bien à ce client (« Oui, la rattacher ») pour compléter la réponse.' : null,
       'Réponse préparée à partir de l\'export : rien n\'est envoyé sans validation.',
     ].filter(Boolean),
     blockedBy: ['mode_brouillon', 'reprise'],
@@ -810,7 +867,7 @@ async function resumeCase(req, res, current) {
     priority: entry.priorite === 1 ? 'high' : 'normal',
   };
   const decisionId = randomUUID();
-  store.stashPending(decisionId, { threadId: row.threadKey, action: decision.action, intent: decision.intent });
+  store.stashPending(decisionId, { threadId: row.threadKey, action: decision.action, intent: decision.intent, pseudo: thread.customerName });
   await store.record({
     type: 'decision',
     decisionId,
@@ -825,7 +882,7 @@ async function resumeCase(req, res, current) {
     order: orderCard(resolution.order),
     candidates: (resolution.candidates || []).map(orderCard),
     whatnotApi: Boolean(catalog.configured),
-    library: renderPlaybook(playbook, { thread, order: resolution.order, nowMs, timeZone: current.timeZone, text: customerText }),
+    library: renderPlaybook(playbook, { thread, order, nowMs, timeZone: current.timeZone, text: customerText }),
     lint: LINT_RULES,
     autoSendDelayMs: 0,
   });
@@ -912,10 +969,9 @@ async function triage(req, res, current) {
       action: ACTION.DRAFT,
       intent: 'other',
       intentLabel: 'Autre',
+      // Le motif est dit en clair ; le message technique reste au journal.
       reasons: [
-        err instanceof RefusalError
-          ? 'Le modele a decline la classification de ce message'
-          : `Classification indisponible : ${err.message}`,
+        `Classification indisponible (${LLM_CAUSE_LABELS[llmCause(err)]}) : choisissez un message dans la liste, ou écrivez la réponse.`,
       ],
       blockedBy: ['classifier_unavailable', `llm_${llmCause(err)}`],
       reply: null,
@@ -978,7 +1034,7 @@ async function triage(req, res, current) {
   });
 
   const decisionId = randomUUID();
-  store.stashPending(decisionId, { threadId, action: decision.action, intent: decision.intent });
+  store.stashPending(decisionId, { threadId, action: decision.action, intent: decision.intent, pseudo: thread.customerName });
 
   await store.record({
     type: 'decision',
@@ -1269,7 +1325,10 @@ async function outcome(req, res) {
     action: stashed.action,
     intent: stashed.intent,
     status,
-    sentText: body.sentText ? journalText(body.sentText) : undefined,
+    // Le pseudo (garde en memoire depuis la decision, ou rappele par
+    // l'extension) sert a masquer le prenom partout dans le texte : il n'est
+    // pas ecrit.
+    sentText: body.sentText ? journalText(body.sentText, stashed.pseudo || String(body.customerName || '').slice(0, 80)) : undefined,
     // Reponse enregistree choisie par le salarie (ou 'ai' pour la redaction
     // du modele) : c'est ce qui dira quels textes servent vraiment.
     replyId: body.replyId ? String(body.replyId).slice(0, 80) : undefined,

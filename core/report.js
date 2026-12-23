@@ -171,6 +171,9 @@ export function buildReport({ entries = [], nowMs, day, timeZone = 'Europe/Paris
   if (lines.some((line) => /\[PRENOM\]/.test(line))) {
     lines.push('[PRENOM] : prénom du client, masqué dans le journal de l\'outil. Le message parti contenait bien son prénom.');
   }
+  if (lines.some((line) => /\[CLIENT\]/.test(line))) {
+    lines.push('[CLIENT] : prénom ou pseudo du client, masqué dans le journal de l\'outil. Le message parti le contenait bien.');
+  }
 
   return {
     day: theDay,

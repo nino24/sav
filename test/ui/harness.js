@@ -224,14 +224,14 @@ const SHIM = () => {
 };
 
 /** Ouvre la maquette avec l'extension injectee comme le ferait Chrome. */
-export async function openInbox(browser, { mock, background, convs = [], only = false, pathname = '/fr-fr/dashboard/inbox', viewport = { width: 1440, height: 900 }, colorScheme = 'light', scale = Number(process.env.SAV_UI_SCALE) || 1 }) {
-  const context = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: scale, permissions: ['clipboard-read', 'clipboard-write'] });
+export async function openInbox(browser, { mock, background, convs = [], only = false, noPrefix = false, pathname = '/fr-fr/dashboard/inbox', viewport = { width: 1440, height: 900 }, colorScheme = 'light', scale = Number(process.env.SAV_UI_SCALE) || 1, timezoneId = undefined }) {
+  const context = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: scale, timezoneId, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   await page.exposeFunction('__savBackground', (message) => background.call(message));
   await page.addInitScript(SHIM);
-  await page.addInitScript(([list, flag]) => { window.__SAV_TEST_CONVS = list; window.__SAV_TEST_ONLY = flag; }, [convs, only]);
+  await page.addInitScript(([list, flag, bare]) => { window.__SAV_TEST_CONVS = list; window.__SAV_TEST_ONLY = flag; window.__SAV_TEST_NO_PREFIX = bare; }, [convs, only, noPrefix]);
   await page.goto(mock.url + pathname);
   await page.addStyleTag({ content: readFileSync(path.join(EXT, 'content/panel.css'), 'utf8') });
   for (const file of ['adapter.js', 'panel.js', 'harvest.js', 'main.js']) {

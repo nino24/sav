@@ -23,13 +23,28 @@ import { whatnotEnv } from '../server/config.js';
 const VARIABLE = 'WHATNOT_API_KEY';
 
 /**
+ * Ce texte peut-il etre une cle ? (Pas d'espace, une longueur plausible, et pas
+ * de « / » ni de « - » en tete, que `setx` prendrait pour une option.)
+ */
+export function looksLikeKey(key) {
+  const text = String(key ?? '');
+  return text.length >= 16 && text.length <= 1000 && !/\s/.test(text) && !/^[/-]/.test(text);
+}
+
+/**
  * Range la cle dans l'environnement de l'utilisateur.
  * @returns {{where: string}|{manual: string}} ou elle est rangee, ou quoi faire a la main
  */
 export function storeKey(key, { platform = process.platform, run = execFileSync, home = homedir() } = {}) {
   if (platform === 'win32') {
     // Sans passer par un interpreteur : la cle n'est jamais dans une ligne de commande reecrite.
-    run('setx', [VARIABLE, key], { stdio: 'ignore' });
+    try {
+      run('setx', [VARIABLE, key], { stdio: 'ignore' });
+    } catch (err) {
+      // Le message d'erreur de Node reprend la commande, donc la cle : on ne
+      // le laisse jamais remonter jusqu'a l'ecran.
+      throw new Error(`la commande « setx » a échoué${err?.status ? ` (code ${err.status})` : ''}`);
+    }
     return { where: 'les variables d\'environnement de votre session Windows' };
   }
   if (platform === 'darwin') {
@@ -90,8 +105,8 @@ async function main() {
     console.log('Aucune clé saisie : rien n\'a été modifié.');
     return 1;
   }
-  if (/\s/.test(key) || key.length < 16) {
-    console.log('Ce texte ne ressemble pas à une clé (trop court, ou avec un espace). Rien n\'a été modifié.');
+  if (!looksLikeKey(key)) {
+    console.log('Ce texte ne ressemble pas à une clé (trop court, trop long, ou avec un espace). Rien n\'a été modifié.');
     return 1;
   }
 
@@ -122,7 +137,8 @@ async function main() {
   try {
     stored = storeKey(key);
   } catch (err) {
-    console.log(`Enregistrement impossible : ${err.message}`);
+    // Jamais le detail brut d'une erreur ici : il pourrait contenir la cle.
+    console.log(`Enregistrement impossible : ${String(err?.message || 'erreur inconnue').split(key).join('…')}. Rien n'a été enregistré.`);
     return 1;
   }
   if (stored.manual) {

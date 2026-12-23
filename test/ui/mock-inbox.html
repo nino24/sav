@@ -167,7 +167,8 @@
     for (let i = from; i < to; i += 1) {
       const c = convs[i];
       const last = c.messages[c.messages.length - 1];
-      const preview = `${last.author === 'shop' ? 'Moi : ' : ''}${last.photo ? 'Photo' : last.text.replace(/\n/g, ' ')}`;
+      // window.__SAV_TEST_NO_PREFIX : une liste qui ne distingue pas vos messages.
+      const preview = `${last.author === 'shop' && !window.__SAV_TEST_NO_PREFIX ? 'Moi : ' : ''}${last.photo ? 'Photo' : last.text.replace(/\n/g, ' ')}`;
       const button = el('button', {
         class: `w-full rounded-8 ${current === c ? 'bg-neutral-25' : 'hover:bg-neutral-25'}`,
         type: 'button', tabindex: '0', 'data-testid': 'conversation-preview',
@@ -229,6 +230,8 @@
     send.addEventListener('click', () => {
       const value = textarea.value.trim();
       if (!value) return;
+      // Essai : la page n'envoie pas (reseau coupe cote Whatnot), le texte reste dans le champ.
+      if (window.__SAV_TEST_SEND_STUCK) return;
       window.__sent.push(value);
       shown.messages.push({ author: 'shop', text: value, at: Date.now(), sep: '' });
       shown.lastAt = Date.now();
@@ -369,6 +372,17 @@
 
   renderList();
   window.__arrive = (name) => { const c = convs.find((x) => x.name === name); c.unread = true; renderList(); };
+  // Un message de plus dans une conversation, qui remonte en tete de liste.
+  // `unread: false` : quelqu'un l'a deja lue dans Whatnot, sans passer par l'outil.
+  window.__write = (name, author, text, { unread = false } = {}) => {
+    const c = convs.find((x) => x.name === name);
+    c.messages.push({ author, text, photo: false, at: NOW, sep: '' });
+    c.lastAt = NOW;
+    c.unread = unread;
+    convs.sort((a, b) => b.lastAt - a.lastAt);
+    renderList();
+    if (current === c) renderThread();
+  };
 })();
 </script>
 </body>
