@@ -10,6 +10,9 @@ n'est stocké nulle part.
 
 ---
 
+> **Mode d'emploi illustré pour l'équipe : [`docs/MODE-EMPLOI.pdf`](docs/MODE-EMPLOI.pdf)** — sept pages, captures
+> d'écran à l'appui (pseudos inventés). `npm run manuel` le refait après un changement d'interface.
+
 ## Ce que fait l'outil, concrètement
 
 Un client écrit « Bonjour, où en est ma commande ? ». En moins de deux secondes :

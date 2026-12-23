@@ -98,7 +98,8 @@
   const FOLLOW = ['Merci !', 'D\'accord merci beaucoup', 'Ok je vous envoie ça', 'Super, bonne journée', 'Toujours rien…', 'Voilà la photo'];
 
   const convs = [];
-  for (let i = 0; i < 70; i += 1) {
+  // window.__SAV_TEST_ONLY : seulement les conversations fournies par le test.
+  for (let i = 0; i < (window.__SAV_TEST_ONLY ? 0 : 70); i += 1) {
     const first = FIRST[i % FIRST.length];
     const name = `${first.toLowerCase()}_${i}`;
     const lastAt = i === 0 ? NOW - 5 * MIN : i === 1 ? NOW - 40 * MIN : i === 2 ? NOW - 2 * HOUR : i === 3 ? NOW - 9 * HOUR : NOW - (i - 3) * 3.4 * DAY - (i % 5) * HOUR;
@@ -142,7 +143,7 @@
   const convBox = document.getElementById('convs');
   const listbox = document.getElementById('listbox');
   const ROW = 80;
-  let listLoaded = 20;
+  let listLoaded = Math.min(20, convs.length);
   let listLoading = false;
   let current = null;
 
