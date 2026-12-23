@@ -188,7 +188,15 @@ async function handle(req, res) {
       return outcome(req, res);
     case 'GET /v1/config':
       // Avec les consignes de la boutique, tout est propose en brouillon.
-      return send(res, 200, { ...publicConfig(current), consignes: Boolean(consignes.get()) });
+      // `ready` : ce qui est branche cote relais, sans rien dire des cles.
+      return send(res, 200, {
+        ...publicConfig(current),
+        consignes: Boolean(consignes.get()),
+        ready: {
+          whatnotApi: Boolean(catalog.configured),
+          llm: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+        },
+      });
     case 'POST /v1/config': {
       const patch = await readJson(req);
       const updated = await configStore.update(patch);
@@ -377,7 +385,7 @@ async function startAnalysis(req, res, current) {
   if (history.all().length === 0) {
     return send(res, 400, {
       error: 'empty_history',
-      message: 'Aucune conversation collectée : lancez d\'abord la collecte depuis le panneau (lien « Historique »)',
+      message: 'Aucune conversation collectée : lancez d\'abord la collecte depuis le panneau (bouton « ⋯ », « Collecter l\'historique »)',
     });
   }
 
@@ -581,7 +589,7 @@ async function playbookTriage({ res, playbook, thread, threadId, order, resoluti
 }
 
 /**
- * Dossier « a reprendre » des consignes, ouvert depuis l'onglet Traiter : la
+ * Dossier « a reprendre » des consignes, ouvert depuis l'onglet Dossiers : la
  * reponse preparee, ce qu'il faut verifier avant, en brouillon.
  * Corps : { name, key } — la ligne de la liste, lue dans la page.
  */

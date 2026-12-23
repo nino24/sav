@@ -293,7 +293,8 @@ Sur la messagerie du tableau de bord vendeur (`/dashboard/inbox`), l'extension r
 la page à ses repères (`conversation-messages`, `conversation-message`,
 `conversation-preview`, `input-message`…) : **aucune calibration n'est nécessaire**, et
 une calibration faite auparavant est ignorée. Ouvrez une conversation, cliquez **SAV**,
-puis **Diagnostic** : il doit afficher « Messagerie Whatnot reconnue ».
+puis **⋯** (Outils) et **Vérifier la lecture de la page** : il doit afficher « Messagerie
+Whatnot reconnue ».
 
 Deux particularités de cette page sont prises en compte :
 
@@ -323,7 +324,8 @@ désigner :
 6. une conversation dans la **liste** des conversations (sert uniquement à la collecte de
    l'historique ; l'étape peut être passée).
 
-**Diagnostic** vous dit à tout moment ce qui est détecté et ce qui manque. Son bouton
+**Vérifier la lecture de la page** (bouton **⋯** du panneau) dit à tout moment ce qui est
+détecté et ce qui manque. Son bouton
 **Rapport de structure** produit une description de la page à transmettre pour un
 réglage à distance : noms de balises et de classes, dimensions, et « forme » des textes
 (lettres remplacées par `x`, chiffres par `9`, jours et mois par leur catégorie). Il ne
@@ -488,11 +490,12 @@ propres mots.
 
 ### 1. Collecter (dans le panneau, sur la messagerie Whatnot)
 
-Ouvrez une conversation, cliquez **SAV**, puis **Historique** en bas du panneau.
+Ouvrez une conversation, cliquez **SAV**, puis **⋯** (Outils) et **Collecter
+l'historique**.
 L'écran d'accueil fait d'abord un essai sur la conversation ouverte — « 4 messages lus
 (2 du client, 2 de la boutique), dates reconnues sur 100 % ». S'il annonce zéro message
 de la boutique ou zéro du client, ne lancez pas la collecte : envoyez le rapport de
-structure (Diagnostic). S'il affiche des « formes de date non reconnues », transmettez-les
+structure (Outils, « Vérifier la lecture de la page »). S'il affiche des « formes de date non reconnues », transmettez-les
 aussi : ce sont des gabarits (`‹jour›. 99:99`), sans aucun texte, qui permettent de
 compléter la lecture des dates. Choisissez la période (3 ou 6 mois) et le volume, puis
 **Lancer la collecte**.
@@ -547,7 +550,7 @@ une fois la typologie établie si vous ne comptez pas relancer l'analyse.
 
 ### 3. Analyser
 
-Dans les options de l'extension, rubrique **Historique et typologie**, cliquez
+Dans les options de l'extension, onglet **Historique**, cliquez
 **Analyser** — ou, en ligne de commande :
 
 ```bash
@@ -591,13 +594,13 @@ liste des demandes envoyables seules.
 
 Le circuit de travail tient en cinq temps :
 
-1. **collecter** les conversations (panneau, « Historique ») ;
+1. **collecter** les conversations (panneau, bouton « ⋯ », « Collecter l'historique ») ;
 2. **exporter** le CSV (options, « Suivi et export ») et le donner à Claude dans une
    conversation ;
 3. Claude en tire vos **messages types**, vos **règles** et la liste des **dossiers à
    reprendre**, dans un fichier `sav-messages.json` ;
-4. ce fichier **revient dans l'extension** : options, rubrique « Consignes de la
-   boutique », bouton **Importer** ;
+4. ce fichier **revient dans l'extension** : options, onglet **Consignes**, bouton
+   **Choisir le fichier** (l'import part dès le fichier choisi) ;
 5. chaque réponse est **validée à la main** dans le panneau.
 
 Le fichier n'est pas dans le dépôt : il est rangé dans `data/consignes.json`, sur votre
@@ -667,9 +670,9 @@ fréquentes. Ce sont des avertissements : la décision reste à la personne qui 
 
 ### Les dossiers à reprendre
 
-Ils apparaissent en tête de l'onglet **Traiter** du panneau (voir ci-dessous), avec le
+Ils apparaissent en tête de l'onglet **Dossiers** du panneau (voir ci-dessous), avec le
 pseudo retrouvé en direct, le sujet, la raison, **ce qu'il faut vérifier** et la date
-limite Whatnot. **Préparer la réponse** ouvre la conversation et place la réponse du
+limite Whatnot. Un clic sur le dossier ouvre la conversation et place la réponse du
 fichier en brouillon. Rien n'est envoyé en masse, ni sans validation : un dossier a pu
 bouger depuis l'export, et le panneau le signale quand c'est le cas.
 
@@ -703,28 +706,50 @@ et une ancienneté : moins d'un jour, 1 à 7 jours, **plus de 7 jours** (le doss
 L'attente court depuis le premier message resté sans réponse. La liste des dossiers en
 attente donne, pour chacun, une référence, le dernier message du client et le vôtre.
 
-**Dans le panneau, sur Whatnot — lien « Traiter ».** C'est la vue de travail : l'outil
-parcourt la liste des conversations **sans en ouvrir aucune** (3 derniers mois, quelques
-secondes) et range chacune, pseudo à l'appui, dans un de trois onglets :
+**Dans le panneau, sur Whatnot — onglet « Dossiers ».** C'est la vue de travail. À
+l'ouverture du panneau, l'outil parcourt la liste des conversations **sans en ouvrir
+aucune** (3 derniers mois, quelques secondes) et range chacune, pseudo à l'appui :
 
-| Onglet | Ce qu'on y trouve |
+| Sous-onglet | Ce qu'on y trouve |
 |---|---|
-| **À traiter** | les dossiers « à reprendre » des consignes (par priorité), les non lues, les lues restées sans réponse, les « répondu, à vérifier » ; en repli, celles où vous attendez le client |
-| **Responsable (N+1)** | ce qu'un salarié a passé au responsable pour décision |
+| **À traiter** | les dossiers « à reprendre » des consignes (par priorité), les non lues, les lues restées sans réponse, les « répondu, à vérifier » ; repliées en dessous, celles où vous attendez le client |
+| **Responsable** | ce qu'un salarié a passé au responsable (N+1) pour décision |
 | **Traités** | ce qui a été marqué traité, ou répondu depuis le panneau |
 
-Sur chaque ligne : **Ouvrir** amène à la conversation, **Traité** et **N+1** la changent
-d'onglet, **Remettre à traiter** annule. Une réponse envoyée depuis le panneau marque le
-dossier traité toute seule. Si le client réécrit ensuite, la ligne de la liste change :
-un dossier traité **revient dans « À traiter »**, un dossier N+1 y reste avec la mention
-« le client a réécrit depuis ». Ces états vivent dans `data/suivi.json`, désignés par
-empreinte, et se partagent donc entre les postes qui utilisent le même relais. Les pseudos
-sont lus sur la page au moment du parcours : le relais s'en sert pour retrouver une
-empreinte, et ne les écrit ni dans l'historique ni dans le journal. Une conversation lue
-qui a bougé depuis la dernière collecte n'a pas d'état connu : le panneau en donne le
-nombre et propose de mettre l'historique à jour.
+Le parcours tient en trois gestes :
 
-**Dans les options — rubrique « Suivi et export ».** La même analyse sur tout
+1. **cliquer un dossier** : la conversation s'ouvre et le panneau passe sur l'onglet
+   **Réponse**, avec le nom du client, ce qu'il faut vérifier avant d'envoyer et le
+   message proposé ;
+2. **Envoyer** (ou, s'il n'y a rien à envoyer, **Traité** / **Responsable (N+1)**) ;
+3. **Dossier suivant** : le panneau enchaîne sur le dossier d'après, dans l'ordre de la
+   liste. « ← Dossiers » revient à la liste à tout moment.
+
+Dans la liste, **Traité** et **N+1** classent un dossier sans l'ouvrir, **À traiter** le
+remet dans la file, et « Plus anciens d'abord ⇅ » inverse l'ordre. Le nombre de dossiers
+à traiter reste visible sur l'onglet et sur la pastille « SAV » quand le panneau est
+replié. Si le client réécrit après coup, la ligne de la liste change : un dossier traité
+**revient dans « À traiter »**, un dossier N+1 y reste avec la mention « le client a
+réécrit depuis ». Ces états vivent dans `data/suivi.json`, désignés par empreinte, et se
+partagent donc entre les postes qui utilisent le même relais. Les pseudos sont lus sur
+la page au moment du parcours : le relais s'en sert pour retrouver une empreinte, et ne
+les écrit ni dans l'historique ni dans le journal. Une conversation lue qui a bougé
+depuis la dernière collecte n'a pas d'état connu : le panneau en donne le nombre et
+propose de mettre l'historique à jour.
+
+Trois sécurités encadrent l'envoi depuis le panneau :
+
+- une réponse **ne part que dans la conversation pour laquelle elle a été préparée** : si
+  une autre conversation est affichée au moment du clic, rien n'est envoyé et le panneau
+  le dit ;
+- changer de conversation dans Whatnot **retire aussitôt** la proposition affichée ;
+- **Envoyer** est grisé tant que le texte est vide ou contient un élément entre crochets,
+  et un double clic n'envoie qu'une fois.
+
+Le panneau se déplace en le glissant par son en-tête (double-clic pour le remettre à sa
+place) : utile quand il masque un message.
+
+**Dans les options — onglet « Suivi et export ».** La même analyse sur tout
 l'historique, sans pseudo : décompte par état et ancienneté, et liste des dossiers
 désignés par une référence et leurs derniers messages.
 
@@ -825,7 +850,7 @@ automatique de remboursement.
 
 ### Coupe-circuit
 
-Case à cocher dans le panneau, effet immédiat sur tous les postes. À utiliser dès qu'un
+Case à cocher dans les outils du panneau (bouton **⋯**), effet immédiat sur tous les postes. À utiliser dès qu'un
 doute apparaît. En ligne de commande :
 
 ```bash
@@ -955,8 +980,9 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 | Symptôme | Cause probable |
 |---|---|
 | « Clé API Anthropic absente » ou « refusée » | lancez `Configurer-cle-Anthropic`, puis fermez et relancez le relais. « Plus de crédit » : rechargez le compte sur console.anthropic.com |
-| « Relais injoignable » dans le panneau | `npm start` n'est pas lancé, ou le jeton des options ne correspond plus (il est régénéré si `data/config.json` est supprimé) |
-| « Impossible de lire la conversation » | aucune conversation ouverte, ou fil remonté : revenez en bas. Si cela persiste, **Diagnostic** → **Rapport de structure** |
+| « Le relais ne répond pas », « Il manque le jeton » ou « Le relais refuse le jeton » dans le panneau | suivez les deux étapes affichées, puis **Réessayer**. Le relais n'est pas lancé (`Demarrer-SAV` ou `npm start`), ou le jeton des options ne correspond plus (il est régénéré si `data/config.json` est supprimé). La page d'options, onglet **Démarrage**, liste ce qui est en place et ce qui manque |
+| « Rien n'a été envoyé : la conversation affichée n'est plus celle de… » | vous avez changé de conversation avant d'envoyer. Rouvrez le dossier depuis l'onglet **Dossiers** |
+| « Impossible de lire la conversation » | aucune conversation ouverte, ou fil remonté : revenez en bas. Si cela persiste, **⋯** → **Vérifier la lecture de la page** → **Rapport de structure** |
 | Les messages du client sont pris pour les vôtres | Whatnot a changé sa page : envoyez le rapport de structure. Hors Whatnot : refaites l'étape 2 de la calibration (bulle sortante) |
 | Collecte : « dates reconnues sur 0 % » ou « formes de date non reconnues » | Whatnot affiche les dates sous une forme inconnue de l'outil : transmettez les formes affichées |
 | `suivi de commande` ne part jamais seul | regardez le motif dans le panneau. `unverified_order_match` : la commande n'est pas rattachée au client (bouton **Oui, la rattacher**, ou export CSV). `missing_context` : pas encore de numéro de suivi, ou transporteur sans lien connu (à ajouter dans `core/carriers.js`) |
@@ -1015,7 +1041,8 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 ## Tests
 
 ```bash
-npm test    # 279 tests, ~2 s, aucun appel réseau
+npm test         # 297 tests du moteur et du relais, ~2 s, aucun appel réseau
+npm run test:ui  # essais de l'interface dans un vrai navigateur, ~3 min
 ```
 
 L'API Whatnot est remplacée par un faux `fetch` dont les réponses sont calquées sur
@@ -1025,3 +1052,29 @@ Chaque garde-fou a son test nominal et son test de blocage. Un test vérifie qu'
 intention à risque ne peut produire un envoi automatique, un autre que la décision est
 déterministe, un autre que les compteurs anti-boucle survivent au redémarrage du relais.
 Si vous modifiez `core/`, ces tests sont votre filet.
+
+### Essais de l'interface
+
+`npm run test:ui` lance le vrai relais (dossier de données temporaire, sans clé), le vrai
+service worker de l'extension et les vrais scripts du panneau dans Chromium, sur une
+maquette de la messagerie (`test/ui/mock-inbox.html`, 70 conversations inventées, liste
+virtualisée comme sur Whatnot). Il demande Playwright (`npm install playwright`, puis
+`npx playwright install chromium`) et se saute de lui-même s'il est absent. Douze
+scénarios rejouent les gestes d'un salarié et vérifient ce qui s'affiche, ce qui part
+chez le client et ce qui est écrit sur le disque :
+
+- relais arrêté, jeton manquant, jeton faux, page qui n'est pas la messagerie ;
+- parcours complet : dossiers → ouvrir → envoyer → dossier suivant, sans ouvrir de
+  conversation pendant la lecture de la liste, sans pseudo sur le disque ;
+- texte à trous ou vide, formules à éviter, triple clic sur « Envoyer » ;
+- changement de conversation juste avant l'envoi : rien ne part chez le mauvais client ;
+- relais lent : une analyse qui revient en retard ne s'affiche pas chez un autre client ;
+- dernier mot à la boutique, partage de live, client en colère, passage au responsable ;
+- marquage depuis la liste, actualisation, collecte de l'historique en parallèle ;
+- petit écran, thème sombre, déplacement du panneau ;
+- page d'options : état d'ensemble, import des consignes, export CSV, relais arrêté.
+
+`SAV_UI_SHOTS=dossier npm run test:ui` enregistre une capture d'écran par étape. La
+maquette reproduit les repères de la page réelle, pas la page elle-même : un changement
+côté Whatnot ne se voit que sur la vraie messagerie (outil « Vérifier la lecture de la
+page »).

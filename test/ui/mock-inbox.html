@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Maquette de messagerie pour les tests d'interface (donnees inventees)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+  header.top { height: 65px; border-bottom: 1px solid #ddd; flex: none; }
+  .flex { display: flex; } .flex-col { flex-direction: column; } .items-stretch { align-items: stretch; }
+  .items-center { align-items: center; } .justify-start { justify-content: flex-start; }
+  .justify-end { justify-content: flex-end; } .justify-center { justify-content: center; }
+  .justify-between { justify-content: space-between; } .w-full { width: 100%; } .px-6 { padding: 0 24px; }
+  .gap-1 { gap: 4px; } .gap-4 { gap: 16px; } .p-4 { padding: 16px; } .px-2 { padding: 0 8px; }
+  .pt-10 { padding-top: 40px; } .pb-4 { padding-bottom: 16px; } .pb-3 { padding-bottom: 12px; } .pb-1 { padding-bottom: 4px; }
+  .max-w-125 { max-width: 500px; } .shrink-0 { flex-shrink: 0; } .size-8 { width: 32px; height: 32px; }
+  .self-end { align-self: flex-end; } .text-center { text-align: center; } .block { display: block; }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .whitespace-pre-wrap { white-space: pre-wrap; } .px-3 { padding-left: 12px; padding-right: 12px; } .py-2 { padding-top: 8px; padding-bottom: 8px; }
+  .bg-neutral-800 { background: #222; color: #fff; } .bg-neutral-100 { background: #eee; }
+  .rounded-4 { border-radius: 14px; } .overflow-hidden { overflow: hidden; }
+  .text-caption1 { font-size: 12px; color: #888; }
+  .size-full { width: 100%; height: 100%; } .overflow-auto { overflow: auto; } .h-full { height: 100%; }
+  .relative { position: relative; } .w-103 { width: 412px; } .border-r { border-right: 1px solid #eee; }
+  button[data-testid="conversation-preview"] { border: 0; background: none; text-align: left; height: 80px; cursor: pointer; font: inherit; overflow: hidden; }
+  button.bg-neutral-25 { background: #f4f4f8; }
+  [data-testid="conversation-preview-avatar"] > div { width: 40px; height: 40px; border-radius: 50%; background: #ccd; }
+  [data-testid="conversation-message-avatar"] { border-radius: 50%; background: #ccd; font-size: 11px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .label { font-size: 11px; color: #777; }
+  textarea { font: inherit; border: 1px solid #ccc; border-radius: 22px 0 0 22px; resize: none; }
+  .send-wrap { border: 1px solid #ccc; border-left: 0; border-radius: 0 22px 22px 0; width: 44px; height: 44px; }
+  .send-wrap button { width: 36px; height: 36px; border-radius: 50%; border: 0; background: #222; }
+  .send-wrap button:disabled { background: #bbb; }
+</style>
+</head>
+<body>
+<header class="top"></header>
+<div style="display:flex;flex:1;min-height:0">
+  <nav id="seller-hub-navigation" style="width:76px;overflow-y:auto;flex:none"></nav>
+  <section class="flex items-stretch gap-0 justify-normal size-full overflow-auto" style="min-height:0">
+    <div id="side" class="flex flex-col w-103 shrink-0 border-r border-r-neutral-50" style="overflow-y:auto">
+      <div style="height:64px;flex:none;padding:20px"><strong>Messages</strong></div>
+      <div class="h-full" data-testid="inbox-conversation-list">
+        <div id="listbox"><div data-testid="virtuoso-item-list" id="convs"></div></div>
+      </div>
+    </div>
+    <section class="flex items-stretch gap-0 justify-normal relative h-full" style="flex:1;min-width:0">
+      <section id="main" class="flex flex-col items-stretch gap-0 justify-normal relative" style="flex:1;min-width:0"></section>
+    </section>
+  </section>
+</div>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const SPINNER_ALWAYS = params.get('spinner') === 'always';
+  const NOW = Date.now();
+  const MIN = 60000, HOUR = 3600000, DAY = 86400000;
+  const pad = (n) => String(n).padStart(2, '0');
+  const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  const DAYS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+  const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+  function sepLabel(ms) {
+    const d = new Date(ms);
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const days = Math.round((dayStart(NOW) - dayStart(ms)) / DAY);
+    if (days === 0) return hm;
+    if (days === 1) return `Hier ${hm}`;
+    if (days < 7) return `${DAYS[d.getDay()]} ${hm}`;
+    if (d.getFullYear() === new Date(NOW).getFullYear()) return `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
+    return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} ${hm}`;
+  }
+  function ageLabel(ms) {
+    const age = NOW - ms;
+    if (age < HOUR) return `${Math.max(1, Math.round(age / MIN))} m`;
+    if (age < DAY) return `${Math.round(age / HOUR)} h`;
+    if (age < 7 * DAY) return `${Math.round(age / DAY)} j`;
+    if (age < 35 * DAY) return `${Math.round(age / (7 * DAY))} sem`;
+    return `${Math.round(age / (30 * DAY))} mois`;
+  }
+
+  const FIRST = ['Léa', 'Karim', 'Marie', 'Hugo', 'Inès', 'Paul', 'Sarah', 'Tom', 'Julie', 'Nadia'];
+  const ASK = [
+    'Bonjour, où est mon colis ? Commandé il y a 10 jours',
+    'Bonjour il manque un article dans mon colis',
+    'Bonjour, je voudrais annuler ma commande svp',
+    'Est-ce que vous refaites un live bientôt ?',
+    'Bonjour, le suivi ne bouge plus depuis 5 jours',
+  ];
+  const ANSWER = [
+    (p) => `Bonjour ${p},\nVotre colis est parti, voici le numéro de suivi : 6A1000000${Math.floor(Math.random() * 9000 + 1000)}. Bonne réception !\nL'équipe`,
+    (p) => `Bonjour ${p},\nPouvez-vous nous envoyer le bordereau d'envoi contenu dans le colis ainsi qu'une photo des produits avec leur numéro ? Merci`,
+    (p) => `Bonjour ${p},\nL'annulation n'est plus possible, le colis est déjà remis au transporteur.`,
+    () => 'Oui, dimanche à 18h !',
+    (p) => `Bonjour ${p},\nLe suivi se met à jour sous 48 h, on surveille de notre côté.`,
+  ];
+  const FOLLOW = ['Merci !', 'D\'accord merci beaucoup', 'Ok je vous envoie ça', 'Super, bonne journée', 'Toujours rien…', 'Voilà la photo'];
+
+  const convs = [];
+  for (let i = 0; i < 70; i += 1) {
+    const first = FIRST[i % FIRST.length];
+    const name = `${first.toLowerCase()}_${i}`;
+    const lastAt = i === 0 ? NOW - 5 * MIN : i === 1 ? NOW - 40 * MIN : i === 2 ? NOW - 2 * HOUR : i === 3 ? NOW - 9 * HOUR : NOW - (i - 3) * 3.4 * DAY - (i % 5) * HOUR;
+    const count = 2 + ((i * 7) % 45);
+    const messages = [];
+    let at = lastAt;
+    for (let k = count - 1; k >= 0; k -= 1) {
+      const customer = k === 0 || (k % 2 === 0 && k % 7 !== 1) || k % 5 === 4;
+      let text;
+      if (k === 0) text = ASK[i % ASK.length];
+      else if (!customer) text = ANSWER[(i + k) % ANSWER.length](first);
+      else text = FOLLOW[(i + k) % FOLLOW.length];
+      const photo = customer && i % 6 === 2 && k === 2;
+      if (i === 2 && k === 4) text = `c'est ${name}, mon mail ${first.toLowerCase()}.2@example.com`;
+      messages.unshift({ author: customer ? 'customer' : 'shop', text: photo ? '' : text, photo, at });
+      at -= k % 4 === 0 ? (1 + (k % 3)) * DAY + 3 * HOUR : (4 + (k % 9)) * MIN;
+    }
+    // Un separateur apparait au premier message et apres un silence d'une heure.
+    messages.forEach((m, k) => { m.sep = k === 0 || m.at - messages[k - 1].at > HOUR ? sepLabel(m.at) : ''; });
+    convs.push({ name, first, initial: i % 2 ? first[0] : '', lastAt, messages, unread: i % 3 === 0 });
+  }
+  // Conversations fournies par le test, placees en tete de liste :
+  // window.__SAV_TEST_CONVS = [{ name, unread, minutesAgo, messages: [{ author, text, minutesAgo }] }]
+  const seeded = (window.__SAV_TEST_CONVS || []).map((c) => {
+    const messages = c.messages.map((m) => ({ author: m.author, text: m.text || '', photo: Boolean(m.photo), at: NOW - (m.minutesAgo ?? 0) * MIN }));
+    messages.forEach((m, k) => { m.sep = k === 0 || m.at - messages[k - 1].at > HOUR ? sepLabel(m.at) : ''; });
+    const first = c.name.replace(/[_\d].*$/, '');
+    return { name: c.name, first: first[0].toUpperCase() + first.slice(1), initial: first[0].toUpperCase(), lastAt: messages[messages.length - 1].at, messages, unread: Boolean(c.unread) };
+  });
+  convs.unshift(...seeded);
+  convs.sort((a, b) => b.lastAt - a.lastAt);
+  window.__convs = convs;
+  window.__truth = (name) => convs.find((c) => c.name === name)?.messages.map((m) => ({ author: m.author, text: m.photo ? '[photo]' : m.text }));
+  window.__opened = [];
+  window.__openedUnread = [];
+  window.__sent = [];
+  window.__composerEdits = 0;
+
+  // ------------------------------------------------------------- liste
+  const side = document.getElementById('side');
+  const convBox = document.getElementById('convs');
+  const listbox = document.getElementById('listbox');
+  const ROW = 80;
+  let listLoaded = 20;
+  let listLoading = false;
+  let current = null;
+
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'text') node.textContent = v;
+      else node.setAttribute(k, v);
+    }
+    for (const child of [].concat(children)) if (child) node.appendChild(child);
+    return node;
+  }
+
+  function renderList() {
+    const top = Math.max(0, side.scrollTop - 64);
+    const from = Math.max(0, Math.floor(top / ROW) - 3);
+    const to = Math.min(listLoaded, Math.ceil((top + side.clientHeight) / ROW) + 3);
+    listbox.style.height = `${listLoaded * ROW}px`;
+    convBox.style.paddingTop = `${from * ROW}px`;
+    const rows = [];
+    for (let i = from; i < to; i += 1) {
+      const c = convs[i];
+      const last = c.messages[c.messages.length - 1];
+      const preview = `${last.author === 'shop' ? 'Moi : ' : ''}${last.photo ? 'Photo' : last.text.replace(/\n/g, ' ')}`;
+      const button = el('button', {
+        class: `w-full rounded-8 ${current === c ? 'bg-neutral-25' : 'hover:bg-neutral-25'}`,
+        type: 'button', tabindex: '0', 'data-testid': 'conversation-preview',
+      }, [
+        el('section', { class: 'flex items-center gap-4 justify-normal p-4' }, [
+          el('div', { class: 'shrink-0', 'data-testid': 'conversation-preview-avatar' }, [
+            el('div', { class: 'w-(--size) flex items-center justify-center', text: c.initial }),
+          ]),
+          el('section', { class: 'flex flex-col items-stretch gap-1 justify-normal w-full', style: 'min-width:0' }, [
+            el('section', { class: 'flex items-center gap-1 justify-between' }, [
+              el('strong', { text: c.name }), el('span', { text: '•' }), el('span', { text: ageLabel(c.lastAt) }),
+            ]),
+            el(c.unread ? 'strong' : 'span', {
+              class: 'text-content-secondary-default block font-sans text-body1 leading-body1 truncate',
+              'data-testid': 'conversation-preview-text', text: preview,
+            }),
+          ]),
+        ]),
+      ]);
+      button.addEventListener('click', () => openConv(c));
+      rows.push(el('div', { class: 'px-2', context: '', 'data-index': i, 'data-item-index': i, 'data-known-size': ROW }, [button]));
+    }
+    convBox.replaceChildren(...rows);
+  }
+  side.addEventListener('scroll', () => {
+    renderList();
+    if (!listLoading && listLoaded < convs.length && side.scrollTop + side.clientHeight > side.scrollHeight - 200) {
+      listLoading = true;
+      setTimeout(() => { listLoaded = Math.min(convs.length, listLoaded + 20); listLoading = false; renderList(); }, 300);
+    }
+  });
+
+  // --------------------------------------------------------------- fil
+  const main = document.getElementById('main');
+  let shown = null; // conversation dont les messages sont affiches
+  let loaded = 0;   // nombre de messages charges (les derniers)
+  let heights = new Map();
+  let loadingOlder = false;
+  let scroller, itemList, spinner, viewport;
+
+  function buildMain() {
+    const title = el('div', { style: 'height:64px;flex:none;padding:20px;border-bottom:1px solid #eee' }, [
+      el('span', { 'data-testid': 'conversation-title', text: current.name }),
+    ]);
+    spinner = el('div', {}, [
+      el('div', { class: 'flex items-center justify-center py-4' }, [
+        el('div', { class: 'aspect-square size-8', role: 'status' }, [el('span', { class: 'sr-only', text: 'Chargement en cours...' })]),
+      ]),
+    ]);
+    itemList = el('div', { 'data-testid': 'virtuoso-item-list' });
+    viewport = el('div', { 'data-viewport-type': 'element' }, [spinner, itemList]);
+    scroller = el('div', { 'data-testid': 'virtuoso-scroller', 'data-virtuoso-scroller': 'true', tabindex: '0', style: 'overflow-y:auto;height:100%' }, [viewport]);
+    const messagesSection = el('section', { class: 'flex flex-col items-stretch gap-1 justify-normal h-full', 'data-testid': 'conversation-messages', style: 'flex:1;min-height:0' }, [scroller]);
+    const textarea = el('textarea', { class: 'w-full h-11 px-4 py-2.5 rounded-l-full border', 'aria-label': 'Envoyer un message', autocomplete: 'off', 'data-testid': 'input-message', placeholder: 'Message...', rows: '1', style: 'height:44px;padding:10px 16px' });
+    const send = el('button', { class: 'flex flex-row items-center justify-center rounded-full gap-2 focus-visible:outline-2 aspect-square p-0 shrink-0 size-9 px-0', disabled: '' }, [
+      el('span', { class: 'flex overflow-hidden' }, [el('div', { class: 'shrink-0', style: 'width:14px;height:14px;background:#fff;margin:auto' })]),
+    ]);
+    textarea.addEventListener('input', () => { window.__composerEdits += 1; send.disabled = textarea.value.trim() === ''; });
+    send.addEventListener('click', () => {
+      const value = textarea.value.trim();
+      if (!value) return;
+      window.__sent.push(value);
+      shown.messages.push({ author: 'shop', text: value, at: Date.now(), sep: '' });
+      shown.lastAt = Date.now();
+      loaded += 1;
+      textarea.value = '';
+      send.disabled = true;
+      renderThread();
+      scroller.scrollTop = scroller.scrollHeight;
+      renderThread();
+      renderList();
+    });
+    const composer = el('section', { class: 'flex items-stretch gap-0 justify-normal', style: 'padding:12px 64px;flex:none' }, [
+      el('section', { class: 'flex items-stretch gap-0 justify-normal w-full' }, [
+        textarea,
+        el('section', { class: 'flex items-center gap-1 justify-normal size-11 border border-l-0 border-neutral-100 rounded-r-full pr-1 send-wrap' }, [send]),
+      ]),
+    ]);
+    main.replaceChildren(title, messagesSection, composer, el('div'));
+    scroller.addEventListener('scroll', onThreadScroll);
+  }
+
+  function itemNode(conv, k, isLast) {
+    const m = conv.messages[k];
+    const absolute = 100000 - conv.messages.length + k;
+    const children = [];
+    if (m.sep) {
+      children.push(el('section', { class: 'flex items-stretch gap-1 justify-center pt-10 pb-4' }, [
+        el('span', { class: 'text-center text-content-tertiary-default block font-sans text-caption1 leading-caption1', text: m.sep }),
+      ]));
+    }
+    const bubbleContent = m.photo
+      ? el('img', { alt: '', width: '160', height: '120', src: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' })
+      : el('span', { class: 'text-current block font-sans text-body1 leading-body1 font-regular text-pretty px-3 py-2 whitespace-pre-wrap', 'data-testid': 'conversation-message' }, [el('span', { text: m.text })]);
+    if (m.author === 'customer') {
+      children.push(el('section', { class: 'flex items-stretch gap-1 justify-start w-full px-6' }, [
+        el('div', { class: 'size-8 shrink-0 self-end', 'data-testid': 'conversation-message-avatar' }, [el('div', { class: 'flex items-center justify-center', text: conv.first[0] })]),
+        el('section', { class: 'flex flex-col items-stretch gap-0 justify-normal max-w-125' }, [
+          el('span', { class: 'label', text: conv.name }),
+          el('section', { class: 'flex items-center gap-0 justify-normal' }, [
+            el('section', { class: 'flex flex-col items-stretch gap-1 justify-center rounded-4 overflow-hidden bg-neutral-100' }, [bubbleContent]),
+          ]),
+        ]),
+      ]));
+    } else {
+      children.push(el('section', { class: 'flex items-stretch gap-1 justify-end w-full px-6 pb-1' }, [
+        el('section', { class: 'flex flex-col items-stretch gap-0 justify-normal max-w-125 pt-6' }, [
+          el('section', { class: 'flex items-center gap-0 justify-normal' }, [
+            el('section', { class: 'flex flex-col items-stretch gap-1 justify-center rounded-4 overflow-hidden bg-neutral-800 text-white rounded-l-16 rounded-t-16' }, [bubbleContent]),
+          ]),
+        ]),
+      ]));
+    }
+    const node = el('div', { 'data-index': k - (conv.messages.length - loaded), 'data-item-index': absolute, 'data-known-size': heights.get(k) || 0 }, [
+      el('div', isLast ? { class: 'pb-3' } : {}, children),
+    ]);
+    node.__k = k;
+    return node;
+  }
+
+  function renderThread(pass = 0) {
+    const conv = shown;
+    if (!conv) return;
+    const total = conv.messages.length;
+    const start = total - loaded;
+    spinner.style.display = SPINNER_ALWAYS || start > 0 ? '' : 'none';
+    const headH = spinner.offsetHeight;
+    const h = (k) => heights.get(k) || 72;
+    const top = scroller.scrollTop - headH;
+    const bottom = top + scroller.clientHeight;
+    let y = 0, from = total, to = start, before = 0;
+    for (let k = start; k < total; k += 1) {
+      const next = y + h(k);
+      if (next >= top - 150 && y <= bottom + 150) {
+        if (k < from) { from = k; before = y; }
+        to = k + 1;
+      }
+      y = next;
+    }
+    if (from >= to) { from = Math.max(start, total - 8); to = total; before = 0; for (let k = start; k < from; k += 1) before += h(k); }
+    let after = 0;
+    for (let k = to; k < total; k += 1) after += h(k);
+    itemList.style.paddingTop = `${before}px`;
+    itemList.style.paddingBottom = `${after}px`;
+    const nodes = [];
+    for (let k = from; k < to; k += 1) nodes.push(itemNode(conv, k, k === total - 1));
+    itemList.replaceChildren(...nodes);
+    let changed = false;
+    for (const node of nodes) {
+      const real = node.offsetHeight;
+      if (heights.get(node.__k) !== real) { heights.set(node.__k, real); changed = true; }
+    }
+    if (changed && pass < 3) renderThread(pass + 1);
+  }
+
+  function onThreadScroll() {
+    renderThread();
+    const conv = shown;
+    if (!conv || loadingOlder || loaded >= conv.messages.length) return;
+    if (scroller.scrollTop < 60) {
+      loadingOlder = true;
+      setTimeout(() => {
+        if (shown !== conv) { loadingOlder = false; return; }
+        const beforeHeight = scroller.scrollHeight;
+        loaded = Math.min(conv.messages.length, loaded + 15);
+        renderThread();
+        // Comme une liste virtualisee : la vue reste sur les memes messages.
+        scroller.scrollTop += scroller.scrollHeight - beforeHeight;
+        renderThread();
+        loadingOlder = false;
+      }, 350);
+    }
+  }
+
+  function openConv(conv) {
+    window.__opened.push(conv.name);
+    if (conv.unread) window.__openedUnread.push(conv.name);
+    const first = !current;
+    current = conv;
+    conv.unread = false;
+    if (first) buildMain();
+    document.querySelector('[data-testid="conversation-title"]').textContent = conv.name;
+    renderList();
+    // Les messages de la conversation precedente restent affiches un instant.
+    setTimeout(() => {
+      if (current !== conv) return;
+      shown = conv;
+      heights = new Map();
+      loaded = Math.min(conv.messages.length, 20);
+      loadingOlder = false;
+      scroller.scrollTop = 0;
+      renderThread();
+      scroller.scrollTop = scroller.scrollHeight;
+      renderThread();
+      scroller.scrollTop = scroller.scrollHeight;
+      renderThread();
+    }, first ? 0 : 300);
+  }
+
+  renderList();
+  window.__arrive = (name) => { const c = convs.find((x) => x.name === name); c.unread = true; renderList(); };
+})();
+</script>
+</body>
+</html>

@@ -33,7 +33,7 @@ export async function runAnalysis({ dataDir, months = 6, minCluster = 3, limit =
 
   let threads = history.all();
   if (!threads.length) {
-    throw new Error('Aucune conversation collectée : lancez d\'abord la collecte depuis le panneau (lien « Historique »).');
+    throw new Error('Aucune conversation collectée : lancez d\'abord la collecte depuis le panneau (bouton « ⋯ », « Collecter l\'historique »).');
   }
   if (limit > 0 && threads.length > limit) {
     threads = [...threads].sort((a, b) => (b.harvestedAt || '').localeCompare(a.harvestedAt || '')).slice(0, limit);

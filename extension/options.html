@@ -4,96 +4,153 @@
     <meta charset="utf-8" />
     <title>SAV Whatnot — options</title>
     <style>
-      :root { color-scheme: light dark; }
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f7f9; --card: #ffffff; --text: #16181d; --muted: #5b6172; --line: #dfe2e8;
+        --strong: #16181d; --on-strong: #ffffff; --soft: rgba(127, 127, 127, 0.1);
+        --ok: #15803d; --ok-bg: #dcfce7; --ko: #b91c1c; --ko-bg: #fee2e2; --warn: #92400e; --warn-bg: #fef3c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #111318; --card: #1b1e25; --text: #e8eaf0; --muted: #a0a6b6; --line: #333845;
+          --strong: #e8eaf0; --on-strong: #111318;
+          --ok: #4ade80; --ok-bg: #14331f; --ko: #f87171; --ko-bg: #3b1616; --warn: #fbbf24; --warn-bg: #3a2c0d;
+        }
+      }
+      * { box-sizing: border-box; }
       body {
         font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        max-width: 680px;
-        margin: 32px auto;
-        padding: 0 20px 48px;
+        margin: 0; background: var(--bg); color: var(--text);
       }
-      h1 { font-size: 20px; margin-bottom: 4px; }
-      h2 { font-size: 15px; margin-top: 28px; }
-      p.hint { color: #5b6172; margin-top: 0; }
+      header { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+      header .inner, main { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+      h1 { font-size: 18px; margin: 0; padding: 14px 0 8px; }
+      nav { display: flex; gap: 2px; flex-wrap: wrap; }
+      nav button {
+        margin: 0; padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+        background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer;
+      }
+      nav button:hover { color: var(--text); }
+      nav button.on { color: var(--text); border-bottom-color: var(--strong); }
+      main { padding-top: 20px; padding-bottom: 56px; }
+      section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 20px 20px; }
+      h2 { font-size: 16px; margin: 16px 0 4px; }
+      h3 { font-size: 14px; margin: 22px 0 4px; }
+      p.hint, .hint { color: var(--muted); }
+      p.hint { margin-top: 0; }
       label { display: block; margin: 14px 0 4px; font-weight: 600; }
-      input[type='text'], input[type='password'] {
-        width: 100%;
-        padding: 8px;
-        border: 1px solid #d8dbe2;
-        border-radius: 8px;
-        font: inherit;
-        box-sizing: border-box;
+      input[type='text'], input[type='password'], textarea, select {
+        width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px;
+        font: inherit; background: var(--card); color: var(--text);
       }
       .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
       .row label { margin: 0; font-weight: 400; }
-      button {
-        margin-top: 18px;
-        padding: 9px 16px;
-        border: 0;
-        border-radius: 8px;
-        background: #16181d;
-        color: #fff;
-        font: inherit;
-        cursor: pointer;
+      button, .btn {
+        display: inline-block; margin-top: 18px; padding: 9px 16px; border: 0; border-radius: 8px;
+        background: var(--strong); color: var(--on-strong); font: inherit; font-weight: 600; cursor: pointer;
       }
-      #status { margin-left: 10px; font-size: 13px; }
-      .ok { color: #15803d; }
-      .ko { color: #b91c1c; }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+      button.danger { background: var(--ko); color: #fff; }
+      button.link { margin: 0; padding: 0; background: none; color: inherit; text-decoration: underline; font-weight: 400; }
+      #status, #replyStatus, #consignesState, #exportState, #analysisState { margin-left: 10px; font-size: 13px; }
+      .ok { color: var(--ok); }
+      .ko { color: var(--ko); }
       table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
-      th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #e6e8ee; }
-      th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #5b6172; }
-      code { background: rgba(127, 127, 127, 0.15); padding: 1px 5px; border-radius: 4px; }
+      th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+      th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+      code { background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+
+      /* Etat d'ensemble */
+      #checklist { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+      #checklist li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--soft); }
+      #checklist li.ok .mark { background: var(--ok-bg); color: var(--ok); }
+      #checklist li.ko { background: var(--ko-bg); }
+      #checklist li.ko .mark { background: var(--ko); color: #fff; }
+      #checklist li.warn .mark { background: var(--warn-bg); color: var(--warn); }
+      #checklist .mark { flex: none; width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+      #checklist .what { flex: 1; min-width: 0; color: var(--text); }
+      #checklist .what strong { display: block; }
+      #checklist .what span { color: var(--muted); font-size: 13px; }
+      #checklist li.ko .what span { color: var(--text); }
+      #checklist button { flex: none; margin: 0; padding: 5px 12px; font-size: 13px; }
+
+      /* Import de fichier */
+      .filepick { margin: 0; cursor: pointer; }
+      .filepick .btn { margin-top: 0; }
+      .filepick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+      .filepick:focus-within .btn { outline: 2px solid #3b82f6; outline-offset: 2px; }
 
       /* Editeur de reponses enregistrees */
-      body { max-width: 980px; }
       .replies { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: start; }
       @media (max-width: 760px) { .replies { grid-template-columns: 1fr; } }
-      .reply-list { list-style: none; margin: 0; padding: 0; border: 1px solid #d8dbe2; border-radius: 8px; overflow: hidden; }
-      .reply-list li { padding: 8px 10px; border-bottom: 1px solid #e6e8ee; cursor: pointer; font-size: 13px; }
+      .reply-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+      .reply-list li { padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 13px; }
       .reply-list li:last-child { border-bottom: 0; }
-      .reply-list li:hover { background: rgba(127, 127, 127, 0.1); }
-      .reply-list li.active { background: #16181d; color: #fff; }
+      .reply-list li:hover { background: var(--soft); }
+      .reply-list li.active { background: var(--strong); color: var(--on-strong); }
       .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 700; text-transform: uppercase; background: #dbeafe; color: #1e3a8a; }
       .tag.custom { background: #dcfce7; color: #14532d; }
       .tag.edited { background: #fef3c7; color: #713f12; }
-      textarea, select { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #d8dbe2; border-radius: 8px; font: inherit; background: inherit; color: inherit; }
       textarea { min-height: 220px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }
       select[multiple] { min-height: 110px; }
       .checks { display: flex; gap: 14px; flex-wrap: wrap; }
       .checks label { display: flex; align-items: center; gap: 5px; margin: 0; font-weight: 400; }
       .vars { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-      .vars button { margin: 0; padding: 2px 7px; border: 1px solid #d8dbe2; border-radius: 6px; background: transparent; color: inherit; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
-      .preview { white-space: pre-wrap; padding: 12px; border: 1px dashed #b6bccb; border-radius: 8px; background: rgba(127, 127, 127, 0.06); min-height: 80px; }
+      .vars button { margin: 0; padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
+      .preview { white-space: pre-wrap; padding: 12px; border: 1px dashed var(--line); border-radius: 8px; background: var(--soft); min-height: 80px; }
       .preview-bar { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
       .preview-bar label { margin: 0; }
       .preview-bar select { width: auto; }
-      button.secondary { background: #475569; }
-      button.danger { background: #b91c1c; }
-      .problems { color: #b91c1c; margin: 8px 0 0; padding-left: 18px; }
+      .problems { color: var(--ko); margin: 8px 0 0; padding-left: 18px; }
       details { margin-top: 10px; }
       summary { cursor: pointer; font-weight: 600; }
 
-      /* Historique et typologie */
-      .inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      /* Historique, suivi */
+      .inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
       .inline select { width: auto; }
       .inline button { margin-top: 0; }
       .inline label { margin: 0; font-weight: 400; display: flex; align-items: center; gap: 5px; }
+      .inline label.filepick { display: inline-block; }
       td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-      .proposal { border: 1px solid #d8dbe2; border-radius: 8px; padding: 12px; margin-top: 12px; }
+      .proposal { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-top: 12px; }
       .proposal h3 { margin: 0 0 2px; font-size: 14px; }
-      .proposal pre { white-space: pre-wrap; margin: 8px 0; padding: 10px; border-radius: 6px; background: rgba(127, 127, 127, 0.08); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .proposal pre { white-space: pre-wrap; margin: 8px 0; padding: 10px; border-radius: 6px; background: var(--soft); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
       .proposal button { margin-top: 4px; margin-right: 6px; padding: 6px 12px; }
-      .proposal .note { color: #92400e; font-size: 13px; }
-      blockquote { margin: 6px 0; padding: 4px 10px; border-left: 3px solid #d8dbe2; color: #5b6172; font-size: 13px; white-space: pre-wrap; }
+      .proposal .note { color: var(--warn); font-size: 13px; }
+      blockquote { margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--line); color: var(--muted); font-size: 13px; white-space: pre-wrap; }
     </style>
   </head>
   <body>
-    <h1>Assistant SAV Whatnot</h1>
-    <p class="hint">
-      L'extension ne parle qu'au relais local qui tourne sur ce poste. La clé API Anthropic reste
-      dans le relais et n'entre jamais dans le navigateur.
-    </p>
+    <header>
+      <div class="inner">
+        <h1>Assistant SAV Whatnot</h1>
+        <nav>
+          <button data-tab="demarrage">Démarrage</button>
+          <button data-tab="consignes">Consignes</button>
+          <button data-tab="reponses">Réponses</button>
+          <button data-tab="suivi">Suivi et export</button>
+          <button data-tab="historique">Historique</button>
+          <button data-tab="reglages">Réglages</button>
+        </nav>
+      </div>
+    </header>
 
-    <h2>Connexion au relais</h2>
+    <main>
+      <section data-tab="demarrage">
+        <h2>Où en est l'installation</h2>
+        <p class="hint">
+          Tout se passe ensuite sur la messagerie Whatnot, dans le panneau « SAV » : onglet
+          <strong>Dossiers</strong> pour voir ce qui attend, un clic pour ouvrir et répondre.
+        </p>
+        <ul id="checklist"><li><span class="what">Vérification…</span></li></ul>
+
+        <h3>Connexion au relais</h3>
+        <p class="hint">
+          L'extension ne parle qu'au relais qui tourne sur ce poste. Les clés (Anthropic, Whatnot)
+          restent dans le relais et n'entrent jamais dans le navigateur.
+        </p>
+
     <label for="relayUrl">Adresse du relais</label>
     <input id="relayUrl" type="text" placeholder="http://127.0.0.1:8787" />
 
@@ -108,10 +165,62 @@
     </div>
 
     <button id="save">Enregistrer</button>
-    <button id="test" style="background: #475569">Tester la connexion</button>
+    <button id="test" class="secondary">Tester la connexion</button>
     <span id="status"></span>
+      </section>
 
-    <h2>Réponses enregistrées</h2>
+      <section data-tab="consignes" hidden>
+        <h2>Consignes de la boutique</h2>
+
+    <p class="hint">
+      Le fichier <code>sav-messages.json</code> contient vos messages types, vos règles et la liste des
+      dossiers à reprendre. Une fois importé, c'est lui qui sert : pour chaque conversation, l'outil
+      choisit un de vos messages, le remplit avec les données de la commande (transporteur, état du
+      colis, date limite Whatnot) et le propose en <strong>brouillon</strong>. Rien ne part seul. Un
+      nouveau fichier remplace le précédent en entier.
+    </p>
+    <div class="inline">
+      <label class="filepick">
+        <span class="btn">Choisir le fichier sav-messages.json…</span>
+        <input type="file" id="consignesFile" accept=".json,application/json" />
+      </label>
+      <button id="consignesReset" class="secondary" hidden>Retirer les consignes</button>
+      <span id="consignesState"></span>
+    </div>
+    <p id="consignesSummary">Aucune consigne importée.</p>
+    <ul id="consignesProblems" class="hint"></ul>
+    <details id="consignesCasesBox" hidden>
+      <summary>Dossiers à reprendre</summary>
+      <p class="hint">
+        Sans pseudo ici : pour retrouver le client, ouvrez la messagerie Whatnot. Les mêmes dossiers
+        sont dans l'onglet <strong>Dossiers</strong> du panneau, avec le nom du client ; un clic ouvre la
+        conversation et prépare la réponse.
+      </p>
+      <table id="consignesCases">
+        <thead>
+          <tr><th>P.</th><th>Réf.</th><th>Dernier message</th><th>Sujet</th><th>À vérifier</th><th>Limite Whatnot</th><th>État</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </details>
+    <details id="consignesMessagesBox" hidden>
+      <summary>Messages types</summary>
+      <table id="consignesMessages">
+        <thead>
+          <tr><th>Catégorie</th><th>Quand</th><th>Mode</th><th>Condition</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </details>
+      </section>
+
+      <section data-tab="reponses" hidden>
+        <h2>Réponses enregistrées</h2>
+        <p id="repliesNote" class="hint" hidden>
+          <strong>Vos consignes sont importées : ce sont leurs messages qui servent.</strong> Les
+          réponses ci-dessous ne sont utilisées que si vous retirez les consignes.
+        </p>
+
     <p class="hint">
       Les messages que votre équipe envoie déjà. Le relais les remplit avec les données réelles de
       la commande (prénom, contenu du colis, transporteur, numéro de suivi, état de livraison) ;
@@ -173,11 +282,54 @@
         <span id="replyStatus"></span>
       </div>
     </div>
+      </section>
 
-    <h2>Historique et typologie</h2>
+      <section data-tab="suivi" hidden>
+        <h2>Suivi et export</h2>
+
+    <p class="hint">
+      Ce que l'historique collecté dit de vos dossiers : qui attend qui, et depuis quand. Une
+      conversation est « en attente de la boutique » quand le client a écrit en dernier (hors simple
+      « merci » et hors partage de live), « en attente du client » quand votre dernier message lui
+      demandait quelque chose, « à vérifier » quand vous avez répondu mais qu'il avait relancé plusieurs
+      fois ou reçu deux fois le même texte.
+      Au-delà de 7 jours, c'est un dossier oublié. Les dates sont au jour près, et le suivi vaut à la
+      date de la dernière collecte : relancez-la (panneau, bouton « ⋯ ») pour le mettre à jour.
+    </p>
+    <p id="followSummary">Non chargé.</p>
+    <table id="followTable" hidden>
+      <thead>
+        <tr><th>État</th><th class="num">Moins d'un jour</th><th class="num">1 à 7 jours</th><th class="num">Plus de 7 jours</th><th class="num">Date inconnue</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <p id="followUnread" class="hint"></p>
+    <details id="followBox" hidden>
+      <summary>Dossiers en attente, les plus anciens d'abord</summary>
+      <p class="hint">
+        Aucun pseudo n'est conservé : un dossier est désigné par une référence et par ses derniers
+        messages. La même référence figure dans les exports.
+      </p>
+      <div id="followCases"></div>
+    </details>
+    <div class="inline">
+      <button id="exportConversations">Exporter les conversations (CSV)</button>
+      <button id="exportReplies" class="secondary">Exporter le journal des réponses (CSV)</button>
+      <span id="exportState"></span>
+    </div>
+    <p class="hint">
+      Les deux fichiers s'ouvrent dans Excel. Ils ne contiennent ni pseudo, ni prénom, ni e-mail, ni
+      téléphone, ni adresse : ils peuvent être transmis pour analyse. Relisez-en quand même quelques
+      lignes avant un premier envoi — le nettoyage est automatique, donc pas infaillible.
+    </p>
+      </section>
+
+      <section data-tab="historique" hidden>
+        <h2>Analyse de l'historique</h2>
+
     <p class="hint">
       Pour partir de vos vraies conversations plutôt que d'une liste théorique : collectez
-      l'historique depuis le panneau (lien « Historique » en bas, sur la messagerie Whatnot), puis
+      l'historique depuis le panneau (bouton « ⋯ », puis « Collecter l'historique »), puis
       lancez l'analyse ici. Elle compte les types de demandes, repère les réponses que vous envoyez
       déjà à l'identique, et en tire des propositions de réponses enregistrées. Rien n'est activé
       sans votre relecture ; aucun pseudo, prénom, e-mail ou téléphone n'est conservé.
@@ -216,85 +368,11 @@
 
     <h3 id="proposalsTitle" hidden>Propositions issues de l'historique</h3>
     <div id="proposalList"></div>
+      </section>
 
-    <h2>Consignes de la boutique</h2>
-    <p class="hint">
-      Le fichier <code>sav-messages.json</code> contient vos messages types, vos règles et la liste des
-      dossiers à reprendre. Une fois importé, c'est lui qui sert : pour chaque conversation, l'outil
-      choisit un de vos messages, le remplit avec les données de la commande (transporteur, état du
-      colis, date limite Whatnot) et le propose en <strong>brouillon</strong>. Rien ne part seul. Un
-      nouveau fichier remplace le précédent en entier.
-    </p>
-    <div class="inline">
-      <input type="file" id="consignesFile" accept=".json,application/json" />
-      <button id="consignesImport">Importer</button>
-      <button id="consignesReset" class="secondary" hidden>Retirer les consignes</button>
-      <span id="consignesState"></span>
-    </div>
-    <p id="consignesSummary">Aucune consigne importée.</p>
-    <ul id="consignesProblems" class="hint"></ul>
-    <details id="consignesCasesBox" hidden>
-      <summary>Dossiers à reprendre</summary>
-      <p class="hint">
-        Sans pseudo ici : pour retrouver le client, ouvrez la messagerie Whatnot et cliquez
-        <strong>Traiter</strong> dans le panneau. Les mêmes dossiers y apparaissent avec le nom du client,
-        un bouton pour ouvrir la conversation et un autre pour préparer la réponse.
-      </p>
-      <table id="consignesCases">
-        <thead>
-          <tr><th>P.</th><th>Réf.</th><th>Dernier message</th><th>Sujet</th><th>À vérifier</th><th>Limite Whatnot</th><th>État</th></tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </details>
-    <details id="consignesMessagesBox" hidden>
-      <summary>Messages types</summary>
-      <table id="consignesMessages">
-        <thead>
-          <tr><th>Catégorie</th><th>Quand</th><th>Mode</th><th>Condition</th></tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </details>
+      <section data-tab="reglages" hidden>
+        <h2>Réglages du relais</h2>
 
-    <h2>Suivi et export</h2>
-    <p class="hint">
-      Ce que l'historique collecté dit de vos dossiers : qui attend qui, et depuis quand. Une
-      conversation est « en attente de la boutique » quand le client a écrit en dernier (hors simple
-      « merci » et hors partage de live), « en attente du client » quand votre dernier message lui
-      demandait quelque chose, « à vérifier » quand vous avez répondu mais qu'il avait relancé plusieurs
-      fois ou reçu deux fois le même texte.
-      Au-delà de 7 jours, c'est un dossier oublié. Les dates sont au jour près, et le suivi vaut à la
-      date de la dernière collecte : relancez-la (panneau, « Historique ») pour le mettre à jour.
-    </p>
-    <p id="followSummary">Non chargé.</p>
-    <table id="followTable" hidden>
-      <thead>
-        <tr><th>État</th><th class="num">Moins d'un jour</th><th class="num">1 à 7 jours</th><th class="num">Plus de 7 jours</th><th class="num">Date inconnue</th></tr>
-      </thead>
-      <tbody></tbody>
-    </table>
-    <p id="followUnread" class="hint"></p>
-    <details id="followBox" hidden>
-      <summary>Dossiers en attente, les plus anciens d'abord</summary>
-      <p class="hint">
-        Aucun pseudo n'est conservé : un dossier est désigné par une référence et par ses derniers
-        messages. La même référence figure dans les exports.
-      </p>
-      <div id="followCases"></div>
-    </details>
-    <div class="inline">
-      <button id="exportConversations">Exporter les conversations (CSV)</button>
-      <button id="exportReplies" class="secondary">Exporter le journal des réponses (CSV)</button>
-      <span id="exportState"></span>
-    </div>
-    <p class="hint">
-      Les deux fichiers s'ouvrent dans Excel. Ils ne contiennent ni pseudo, ni prénom, ni e-mail, ni
-      téléphone, ni adresse : ils peuvent être transmis pour analyse. Relisez-en quand même quelques
-      lignes avant un premier envoi — le nettoyage est automatique, donc pas infaillible.
-    </p>
-
-    <h2>État de la configuration du relais</h2>
     <table id="configTable">
       <thead>
         <tr><th>Réglage</th><th>Valeur</th></tr>
@@ -307,13 +385,16 @@
       par la taxonomie : une intention marquée « relecture » ne peut pas y être ajoutée.
     </p>
 
-    <h2>Statistiques</h2>
+        <h3>Statistiques</h3>
+
     <table id="statsTable">
       <thead>
         <tr><th>Indicateur</th><th>Valeur</th></tr>
       </thead>
       <tbody><tr><td colspan="2">Non chargé.</td></tr></tbody>
     </table>
+      </section>
+    </main>
 
     <script src="options.js"></script>
   </body>

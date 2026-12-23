@@ -100,38 +100,139 @@ async function loadRemote() {
   }
 }
 
+// ------------------------------------------------------------------ onglets
+
+const TABS = ['demarrage', 'consignes', 'reponses', 'suivi', 'historique', 'reglages'];
+
+function showTab(name, { remember = true } = {}) {
+  const tab = TABS.includes(name) ? name : 'demarrage';
+  for (const section of document.querySelectorAll('main section')) section.hidden = section.dataset.tab !== tab;
+  for (const button of document.querySelectorAll('nav button')) button.classList.toggle('on', button.dataset.tab === tab);
+  if (remember) history.replaceState(null, '', `#${tab}`);
+  window.scrollTo(0, 0);
+}
+
+function initTabs() {
+  for (const button of document.querySelectorAll('nav button')) {
+    button.addEventListener('click', () => showTab(button.dataset.tab));
+  }
+  showTab(location.hash.slice(1), { remember: false });
+}
+
+// ------------------------------------------------------------ etat d'ensemble
+
+/**
+ * Ce qui est en place et ce qui manque, dans l'ordre ou on l'installe.
+ * Chaque ligne dit quoi faire, et mene au bon onglet quand il y en a un.
+ */
+async function loadChecklist() {
+  const items = [];
+  const add = (state, title, text, action) => items.push({ state, title, text, action });
+
+  const settings = (await send('getSettings')).data || {};
+  const health = await send('health');
+  let config = null;
+  if (!health.ok && !settings.token) {
+    add('ko', 'Relais', 'Le jeton d\'accès manque. Lancez « Demarrer-SAV » sur ce poste, copiez le jeton affiché dans sa fenêtre, collez-le ci-dessous puis « Enregistrer ».');
+  } else if (!health.ok) {
+    add('ko', 'Relais', 'Le relais ne répond pas. Lancez « Demarrer-SAV » sur ce poste et laissez sa fenêtre ouverte, puis cliquez « Tester la connexion ».');
+  } else {
+    config = await send('getConfig');
+    if (config.ok) add('ok', 'Relais', 'En marche, jeton accepté.');
+    else add('ko', 'Relais', 'Le relais refuse le jeton. Copiez celui affiché dans la fenêtre du relais, collez-le ci-dessous puis « Enregistrer ».');
+  }
+
+  if (config?.ok) {
+    const ready = config.data.ready || {};
+    add(
+      ready.whatnotApi ? 'ok' : 'warn',
+      'Commandes Whatnot',
+      ready.whatnotApi
+        ? 'Clé présente (lecture seule) : commande, état du colis et numéro de suivi sont lus automatiquement.'
+        : 'Clé absente côté relais : pas d\'état de colis ni de numéro de suivi automatiques. Les réponses restent à compléter à la main.',
+    );
+    add(
+      ready.llm ? 'ok' : 'warn',
+      'Analyse par Claude',
+      ready.llm
+        ? 'Clé Anthropic présente : chaque demande est lue et classée.'
+        : 'Clé Anthropic absente : le message est choisi par mots-clés, à relire de plus près. Pour l\'ajouter, lancez « Configurer-cle-Anthropic ».',
+    );
+
+    const consignes = await send('consignes');
+    if (consignes.ok && consignes.data.loaded) {
+      const c = consignes.data;
+      add('ok', 'Consignes de la boutique', `${c.messages} messages, ${c.cases} dossier(s) à reprendre${c.version ? ` (version du ${c.version})` : ''}. Tout est proposé en brouillon.`, ['Voir', 'consignes']);
+    } else {
+      add('warn', 'Consignes de la boutique', 'Aucune : l\'outil utilise les réponses enregistrées. Importez votre fichier sav-messages.json pour qu\'il utilise vos messages et vos règles.', ['Importer', 'consignes']);
+    }
+    $('repliesNote').hidden = !(consignes.ok && consignes.data.loaded);
+
+    const history = await send('historyStatus');
+    if (history.ok && history.data.threads) {
+      add('ok', 'Historique', `${history.data.threads} conversation(s) collectée(s)${history.data.lastAt ? `, jusqu'au ${dayOf(history.data.lastAt)}` : ''}.`, ['Exporter', 'suivi']);
+    } else {
+      add('warn', 'Historique', 'Aucune collecte sur ce poste. Sur la messagerie Whatnot : panneau « SAV », bouton « ⋯ », « Collecter l\'historique ».');
+    }
+  }
+
+  const MARKS = { ok: '✓', ko: '✕', warn: '!' };
+  $('checklist').replaceChildren(
+    ...items.map((item) => {
+      const li = el('li', { className: item.state });
+      const what = el('span', { className: 'what' });
+      what.append(el('strong', {}, item.title), el('span', {}, item.text));
+      li.append(el('span', { className: 'mark' }, MARKS[item.state]), what);
+      if (item.action) {
+        const button = el('button', { type: 'button', className: 'secondary' }, item.action[0]);
+        button.addEventListener('click', () => showTab(item.action[1]));
+        li.appendChild(button);
+      }
+      return li;
+    }),
+  );
+  return Boolean(config?.ok);
+}
+
 async function init() {
+  initTabs();
   const settings = (await send('getSettings')).data || {};
   $('relayUrl').value = settings.relayUrl || 'http://127.0.0.1:8787';
   $('token').value = settings.token || '';
   $('autoTriage').checked = settings.autoTriage !== false;
 
-  $('save').addEventListener('click', async () => {
-    await send('setSettings', {
+  const saveSettings = () =>
+    send('setSettings', {
       relayUrl: $('relayUrl').value.trim(),
       token: $('token').value.trim(),
       autoTriage: $('autoTriage').checked,
     });
-    setStatus('Enregistré.', 'ok');
-    loadRemote();
-  });
 
-  $('test').addEventListener('click', async () => {
-    setStatus('Test en cours…');
-    const health = await send('health');
-    if (!health.ok) {
-      setStatus(`Échec : ${health.error}`, 'ko');
-      return;
-    }
-    const config = await send('getConfig');
-    setStatus(
-      config.ok ? 'Relais joignable et jeton valide.' : `Relais joignable, jeton refusé : ${config.error}`,
-      config.ok ? 'ok' : 'ko',
-    );
-    loadRemote();
-  });
+  // Enregistrer ou tester : dans les deux cas on enregistre ce qui est saisi,
+  // puis on dit si le relais repond. Un jeton colle mais non enregistre etait
+  // la premiere cause de « ca ne marche pas ».
+  const check = async () => {
+    setStatus('Vérification…');
+    await saveSettings();
+    const ok = await loadChecklist();
+    setStatus(ok ? 'Enregistré : relais joint, jeton accepté.' : 'Enregistré, mais le relais n\'est pas joint : voir ci-dessus.', ok ? 'ok' : 'ko');
+    if (ok) reloadAll();
+  };
+  $('save').addEventListener('click', check);
+  $('test').addEventListener('click', check);
+  $('autoTriage').addEventListener('change', saveSettings);
 
-  if (settings.token) loadRemote();
+  const ok = await loadChecklist();
+  if (ok) loadRemote();
+}
+
+/** Recharge tout ce qui vient du relais (apres une connexion retablie). */
+function reloadAll() {
+  loadRemote();
+  loadHistoryStatus();
+  pollAnalysis();
+  loadFollowUp();
+  loadConsignes();
 }
 
 init();
@@ -423,7 +524,8 @@ async function loadProposals() {
       editor.fromProposal = proposal.id;
       $('replyStatus').textContent = 'Proposition chargée : relisez, ajustez, puis enregistrez.';
       $('replyStatus').className = '';
-      $('replyTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      showTab('reponses');
+      $('replyTitle').scrollIntoView({ block: 'center' });
     });
     const dismiss = el('button', { type: 'button', className: 'secondary' }, 'Écarter');
     dismiss.addEventListener('click', async () => {
@@ -595,12 +697,15 @@ const MARK_LABELS = { traite: 'traité', n1: 'responsable (N+1)' };
 
 function renderConsignes(data) {
   $('consignesReset').hidden = !data.loaded;
+  document.querySelector('.filepick .btn').textContent = data.loaded
+    ? 'Remplacer par un nouveau fichier…'
+    : 'Choisir le fichier sav-messages.json…';
   $('consignesCasesBox').hidden = !data.loaded || !data.caseList?.length;
   $('consignesMessagesBox').hidden = !data.loaded;
   const problems = $('consignesProblems');
   problems.replaceChildren(...(data.problems || []).map((p) => el('li', {}, p)));
   if (!data.loaded) {
-    $('consignesSummary').textContent = 'Aucune consigne importée : l\'outil utilise les réponses enregistrées ci-dessus.';
+    $('consignesSummary').textContent = 'Aucune consigne importée : l\'outil utilise les réponses de l\'onglet « Réponses ».';
     return;
   }
   $('consignesSummary').textContent =
@@ -649,20 +754,26 @@ function initConsignes() {
     $('consignesState').textContent = text;
     $('consignesState').className = cls;
   };
-  $('consignesImport').addEventListener('click', async () => {
+  // L'import part des que le fichier est choisi : un geste de moins.
+  $('consignesFile').addEventListener('change', async () => {
     const file = $('consignesFile').files[0];
-    if (!file) return say('Choisissez d\'abord le fichier sav-messages.json.', 'ko');
+    if (!file) return undefined;
     let content;
     try {
       content = JSON.parse(await file.text());
     } catch {
-      return say('Ce fichier n\'est pas un JSON lisible.', 'ko');
+      $('consignesFile').value = '';
+      return say('Ce fichier n\'est pas un JSON lisible. Attendu : sav-messages.json.', 'ko');
     }
     say('Import…');
     const res = await send('consignesImport', { content });
+    // Le meme fichier, corrige, doit pouvoir etre rechoisi.
+    $('consignesFile').value = '';
     if (!res.ok) return say(`Échec : ${res.error}`, 'ko');
-    say('Consignes importées.', 'ok');
+    say(`Consignes importées (${file.name}).`, 'ok');
     renderConsignes(res.data);
+    loadChecklist();
+    return undefined;
   });
   $('consignesReset').addEventListener('click', async () => {
     if (!window.confirm('Retirer les consignes ? L\'outil reviendra aux réponses enregistrées. Les états « traité » et « N+1 » sont conservés.')) return;
@@ -670,6 +781,7 @@ function initConsignes() {
     if (!res.ok) return say(`Échec : ${res.error}`, 'ko');
     say('Consignes retirées.');
     renderConsignes(res.data);
+    loadChecklist();
   });
   loadConsignes();
 }

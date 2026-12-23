@@ -66,7 +66,7 @@ ou à l'assistant, qui rédige le fichier.
 | `mode_global` | non | `brouillon` (défaut) | tant que cette valeur est `brouillon`, rien ne part seul |
 | `defauts_connus` | non | liste de mots ou d'expressions courtes | un client qui se plaint d'un de ces produits reçoit `prod_defaut_connu` |
 | `messages` | **oui** | liste, 400 au plus | les messages types |
-| `clients_a_reprendre` | non | liste | dossiers à rouvrir, affichés en tête de l'onglet « Traiter » |
+| `clients_a_reprendre` | non | liste | dossiers à rouvrir, affichés en tête de l'onglet « Dossiers » |
 | `colis_bloques…` | non | liste | toute clé qui **commence par** `colis_bloques` est lue (`colis_bloques_novembre`, `colis_bloques_decembre`…) |
 
 Toute autre clé est ignorée.
@@ -190,7 +190,7 @@ collecté ces conversations.
 | `date_limite_whatnot` | non | date limite pour demander de l'aide à Whatnot, 40 caractères |
 | `situation` | non | 200 caractères |
 
-La date limite s'affiche sur la ligne du dossier dans l'onglet « Traiter ».
+La date limite s'affiche sur la ligne du dossier dans l'onglet « Dossiers ».
 
 ## Ce que l'import vérifie
 

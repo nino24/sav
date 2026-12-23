@@ -68,6 +68,11 @@ async function relay(path, { method = 'GET', body } = {}) {
 const HANDLERS = {
   getSettings: () => getSettings().then((data) => ({ ok: true, data })),
   setSettings: (payload) => setSettings(payload).then((data) => ({ ok: true, data })),
+  // Depuis le panneau : la page des options n'est pas atteignable autrement.
+  openOptions: async () => {
+    await chrome.runtime.openOptionsPage();
+    return { ok: true };
+  },
   health: () => relay('/health'),
   getConfig: () => relay('/v1/config'),
   setConfig: (payload) => relay('/v1/config', { method: 'POST', body: payload }),
