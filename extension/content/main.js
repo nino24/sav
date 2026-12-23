@@ -46,10 +46,14 @@
     stopScan: false,
     // Dernier releve de la liste : { rows, seen, reason, missingCases }.
     follow: null,
-    // Dossiers a traiter, dans l'ordre affiche : sert a « Suivant ».
-    queue: [],
+    // Dossiers dans l'ordre affiche, par onglet : sert a « Suivant ».
+    queues: { todo: [], resume: [] },
+    // Onglet d'ou vient le dossier ouvert : « Suivant » y reste.
+    queueTab: 'todo',
     // Sens du tri de la file : les plus anciens d'abord, sauf choix contraire.
     newestFirst: false,
+    // Ou en est la journee (historique, rapport, envois) : vient du relais.
+    day: null,
   };
 
   // ------------------------------------------------------------ transport
@@ -127,8 +131,16 @@
 
   function wirePanel() {
     panel.on('open', ensureDossiers);
-    panel.on('pane', (name) => {
-      if (name === 'dossiers') ensureDossiers();
+    panel.on('pane', async (name) => {
+      if (name !== 'dossiers') return;
+      // L'onglet « Dossiers » ramene toujours au parcours de la journee.
+      panel.showHome();
+      if (!state.follow) {
+        ensureDossiers();
+        return;
+      }
+      await refreshDay();
+      if (panel.activePane() === 'dossiers') renderDossiers();
     });
     panel.on('triage', () => runTriage({ manual: true }));
     panel.on('tools', showTools);
@@ -235,12 +247,14 @@
     if (item.mark?.state === 'n1') return 'n1';
     // Un dossier marque traite redevient a traiter si le client a reecrit.
     if (item.mark?.state === 'traite' && !item.mark.stale && (item.kind !== 'unread' || item.mark.keyed)) return 'done';
-    if (item.resume || ['unread', 'unanswered', 'check'].includes(item.kind)) return 'todo';
+    // Dossier prepare par Claude a partir de l'export : sa reponse est deja ecrite.
+    if (item.resume) return 'resume';
+    if (['unread', 'unanswered', 'check'].includes(item.kind)) return 'todo';
     return item.kind === 'awaiting_customer' ? 'waiting' : 'none';
   }
 
   function groupRows(rows) {
-    const groups = { todo: [], n1: [], done: [], waiting: [], none: [] };
+    const groups = { todo: [], resume: [], n1: [], done: [], waiting: [], none: [] };
     for (const item of rows) groups[tabOf(item)].push(item);
     // Les dossiers des consignes d'abord, par priorite ; puis par anciennete,
     // dans le sens choisi. A anciennete egale, l'ordre de la liste Whatnot.
@@ -257,16 +271,18 @@
 
   /** Suivant a traiter apres `name` dans la file (le premier, si `name` n'y est pas). */
   function nextItem(name) {
-    const index = state.queue.findIndex((item) => sameName(item.name, name));
-    return state.queue.slice(index + 1).find((item) => tabOf(item) === 'todo') || null;
+    const queue = state.queues[state.queueTab] || [];
+    const index = queue.findIndex((item) => sameName(item.name, name));
+    return queue.slice(index + 1).find((item) => tabOf(item) === state.queueTab) || null;
   }
 
   function navFor(name) {
-    const index = state.queue.findIndex((item) => sameName(item.name, name));
+    const queue = state.queues[state.queueTab] || [];
+    const index = queue.findIndex((item) => sameName(item.name, name));
     return {
       name,
       position: index + 1,
-      total: index >= 0 ? state.queue.length : 0,
+      total: index >= 0 ? queue.length : 0,
       hasNext: Boolean(nextItem(name)),
     };
   }
@@ -276,6 +292,12 @@
     return {
       onBack: () => showDossiers(),
       onNext: () => openNext(current.customerName),
+      // Toutes les commandes du client, suivi relu a l'instant chez Whatnot.
+      onOrders: async ({ refresh = false } = {}) => {
+        const res = await call('customerOrders', { customerName: current.customerName, refresh });
+        return res.ok ? res.data : { error: res.error || 'relais injoignable' };
+      },
+      onOptions: () => call('openOptions'),
       onMark: async (mark) => {
         if (!(await markThread(current.customerName, mark))) return;
         dropDecision('cancelled');
@@ -297,6 +319,7 @@
     const row = state.follow?.rows.find((item) => sameName(item.name, name));
     if (!row) return;
     row.mark = mark === 'a_traiter' ? null : { state: mark, stale: false, keyed: true };
+    refreshDay();
     // Une reponse vient de partir : la conversation n'est plus « non lue ».
     if (mark === 'traite' && row.kind === 'unread') row.kind = 'answered';
     renderDossiers({ activate: false, rebuildQueue: mark === 'a_traiter' });
@@ -307,7 +330,7 @@
     const groups = groupRows(state.follow.rows);
     // La file garde l'ordre du dernier releve : un dossier regle n'en sort pas,
     // « Suivant » continue donc a partir de lui (nextItem saute ce qui est fait).
-    if (rebuildQueue) state.queue = groups.todo;
+    if (rebuildQueue) state.queues = { todo: groups.todo, resume: groups.resume };
     panel.renderFollowUp(
       {
         phase: 'done',
@@ -316,7 +339,11 @@
           seen: state.follow.seen,
           reason: state.follow.reason,
           unknown: state.follow.rows.filter((item) => item.kind === 'unknown' && !item.resume && !item.mark).length,
+          day: state.day,
           missingCases: state.follow.missingCases,
+          missingList: state.follow.missingList,
+          consignes: state.follow.consignes,
+          whatnotApi: state.follow.whatnotApi,
           newestFirst: state.newestFirst,
         },
       },
@@ -327,6 +354,8 @@
         },
         onRefresh: () => showFollowUp(),
         onHistory: showHistory,
+        onOptions: () => call('openOptions'),
+        onReport: () => showDayReport(),
         onOpen: openDossier,
         onMark: async (item, mark) => {
           if (!(await markThread(item.name, mark, { key: item.key }))) return;
@@ -336,6 +365,40 @@
       },
       { activate },
     );
+  }
+
+  /** Relit ou en est la journee aupres du relais (dates et compteurs). */
+  async function refreshDay() {
+    const res = await call('day');
+    if (res.ok) state.day = res.data;
+    return res.ok;
+  }
+
+  /** Rapport de la journee pour le responsable, a copier ou a envoyer par e-mail. */
+  async function showDayReport({ withNames = true } = {}) {
+    const handlers = {
+      onBack: () => {
+        panel.showHome();
+        showDossiers();
+      },
+      onNames: (value) => showDayReport({ withNames: value }),
+    };
+    panel.renderDayReport({ phase: 'loading' }, handlers);
+    const rows = state.follow?.rows || [];
+    const groups = groupRows(rows);
+    // Les pseudos viennent de la liste affichee : le relais ne les connait pas
+    // et ne les garde pas, il s'en sert pour composer le texte.
+    const names = {};
+    if (withNames) for (const row of rows) if (row.ref && row.name) names[row.ref] = row.name;
+    const res = await call('report', { counts: { todo: groups.todo.length, resume: groups.resume.length }, names });
+    // L'adresse du responsable a pu etre saisie dans les options entre-temps.
+    state.settings = (await call('getSettings')).data || state.settings;
+    if (!res.ok) {
+      panel.renderDayReport({ phase: 'error', error: res.error || 'relais injoignable' }, handlers);
+      return;
+    }
+    refreshDay();
+    panel.renderDayReport({ phase: 'done', ...res.data, withNames, email: state.settings?.managerEmail || '' }, handlers);
   }
 
   function showDossiers() {
@@ -366,6 +429,9 @@
     }
     if (state.opening || state.sending) return;
     state.opening = true;
+    // « Suivant » reste dans l'onglet d'ou vient ce dossier.
+    const tab = tabOf(item);
+    if (tab === 'todo' || tab === 'resume') state.queueTab = tab;
     dropDecision('cancelled');
     panel.renderLoading(`Ouverture de ${item.name}…`);
     // Une analyse est peut-etre en cours pour la conversation precedente : on
@@ -394,7 +460,7 @@
     renderDossiers({ activate: false });
 
     if (item.resume) {
-      const res = await call('consignesCase', { name: item.name, key: item.key, age: item.ageText });
+      const res = await call('consignesCase', caseRequest(item, thread));
       state.opening = false;
       if (res.ok) {
         presentDecision(res.data, thread);
@@ -403,6 +469,20 @@
     }
     state.opening = false;
     await runTriage({ manual: true, thread });
+  }
+
+  /**
+   * Demande au relais la reponse preparee d'un dossier a reprendre. Les
+   * messages du client, lus a l'instant, lui servent a retrouver un numero de
+   * commande ; il ne les garde pas.
+   */
+  function caseRequest(item, thread) {
+    const text = (thread?.messages || [])
+      .filter((message) => message.author === 'customer')
+      .map((message) => message.text)
+      .join('\n')
+      .slice(-12000);
+    return { name: item.name, key: item.key, age: item.ageText, text };
   }
 
   function openNext(fromName) {
@@ -502,6 +582,8 @@
   /** Affiche une decision du relais et branche ses actions. */
   function presentDecision(decision, current) {
     if (state.decision && state.decision.decisionId !== decision.decisionId) dropDecision('cancelled');
+    // Le suivi des colis est-il branche sur ce poste ? Le panneau le dit.
+    if (decision.whatnotApi === undefined) decision.whatnotApi = Boolean(state.config?.ready?.whatnotApi);
     state.decision = decision;
     state.decisionThread = current.threadId;
     // Le fil tel qu'il est maintenant sert de reference : la veille ne doit
@@ -516,7 +598,7 @@
     panel.renderDecision(
       decision,
       threadHandlers(current, {
-        onSend: (text, original, replyId) => performSend(decision, text, original, current, replyId),
+        onSend: (text, original, replyId, options) => performSend(decision, text, original, current, replyId, options),
         onCancel: ({ keepPanel = false } = {}) => {
           // L'envoi automatique est abandonne. Si le salarie a simplement choisi
           // une autre reponse, il garde la main dans le panneau.
@@ -566,8 +648,18 @@
       return;
     }
     // La decision en cours est remplacee par une nouvelle analyse.
+    const wasCase = decision.replyId === 'reprise';
     dropDecision('cancelled');
     panel.flash(`Commande #${res.data.order.reference} rattachée`);
+    // Un dossier a reprendre garde sa reponse preparee, completee par la commande.
+    const item = wasCase ? state.follow?.rows.find((row) => row.resume && sameName(row.name, thread.customerName)) : null;
+    if (item) {
+      const again = await call('consignesCase', caseRequest(item, adapter.readThread() || thread));
+      if (again.ok) {
+        presentDecision(again.data, thread);
+        return;
+      }
+    }
     runTriage({ manual: true });
   }
 
@@ -576,7 +668,7 @@
   /** Donnee manquante laissee par une reponse enregistree : « [numéro de suivi ?] ». */
   const GAP = /\[[^\[\]\n]{1,60} \?\]/;
 
-  async function performSend(decision, textToSend, originalText, current, replyId) {
+  async function performSend(decision, textToSend, originalText, current, replyId, { thenNext = false } = {}) {
     // Un double clic ne doit pas envoyer deux fois.
     if (state.sending) return;
     // Pendant la collecte, les conversations defilent : un envoi partirait
@@ -648,6 +740,13 @@
     // fois redessinee, pour reperer plus tard un nouveau message du client.
     noteMark(current.customerName, 'traite');
     if (current.customerName) setTimeout(() => markThread(current.customerName, 'traite', { quiet: true }), 1800);
+    // « Envoyer et suivant » : le dossier d'apres s'ouvre sans clic de plus.
+    const next = thenNext ? nextItem(current.customerName) : null;
+    if (next) {
+      panel.flash('Réponse envoyée · dossier suivant');
+      openDossier(next);
+      return;
+    }
     panel.renderDone(
       {
         text: edited ? 'Réponse modifiée puis envoyée. Dossier traité.' : 'Réponse envoyée. Dossier traité.',
@@ -705,6 +804,7 @@
 
     const seen = new Map();
     let consignesLoaded = false;
+    let whatnotApi = false;
     let reason = 'end_of_list';
     let error = '';
     try {
@@ -728,6 +828,7 @@
             break;
           }
           consignesLoaded = Boolean(res.data.consignes);
+          whatnotApi = Boolean(res.data.whatnotApi);
           fresh.forEach((row, index) => {
             const info = res.data.rows[index] || {};
             seen.set(row.name, { name: row.name, key: row.key, unread: row.unread, ageText: row.age, position, ...info });
@@ -777,15 +878,20 @@
         current: sameName(row.name, open),
       };
     });
-    let missingCases = 0;
+    // Dossiers des consignes absents de la liste lue : on les montre quand
+    // meme (sujet et priorite), pour qu'aucun ne disparaisse en silence.
+    let missingList = [];
     if (consignesLoaded) {
       const res = await call('consignes');
       if (res.ok && res.data.loaded) {
         const found = new Set(rows.filter((row) => row.resume).map((row) => row.ref));
-        missingCases = (res.data.caseList || []).filter((c) => !found.has(c.conversation) && c.mark !== 'traite').length;
+        missingList = (res.data.caseList || [])
+          .filter((c) => !found.has(c.conversation) && c.mark !== 'traite')
+          .map((c) => ({ priorite: c.priorite, sujet: c.sujet, ref: c.conversation, collected: c.collected }));
       }
     }
-    state.follow = { rows, seen: seen.size, reason, missingCases };
+    state.follow = { rows, seen: seen.size, reason, missingCases: missingList.length, missingList, consignes: consignesLoaded, whatnotApi };
+    await refreshDay();
     renderDossiers({ activate: activate(), rebuildQueue: true });
   }
 
@@ -885,7 +991,7 @@
     state.harvesting = false;
     // Le releve des dossiers date d'avant la collecte : il sera refait.
     state.follow = null;
-    state.queue = [];
+    state.queues = { todo: [], resume: [] };
     panel.setTodoCount(null);
 
     const status = await call('historyStatus');

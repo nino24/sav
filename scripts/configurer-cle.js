@@ -19,7 +19,7 @@ const target = path.join(root, '.env');
 const example = path.join(root, '.env.example');
 
 /** Pose une question sans afficher ce qui est tape ou colle. */
-function askHidden(question) {
+export function askHidden(question) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
     let muted = false;

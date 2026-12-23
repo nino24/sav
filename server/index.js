@@ -28,9 +28,11 @@ import { runAnalysis, lastAnalysis } from './analysis-run.js';
 import { redact } from '../core/redact.js';
 import { scrubMessage, parseAge } from '../core/history.js';
 import { followUp } from '../core/followup.js';
+import { buildReport, localDay } from '../core/report.js';
 import { conversationsCsv, repliesCsv, readJournal, shortId } from './export.js';
 import { ConsignesStore, MARKS } from './consignes.js';
-import { chooseMessage, buildDraft, renderPlaybook, fillText, messageTitle, LINT_RULES } from '../core/playbook.js';
+import { chooseMessage, buildDraft, renderPlaybook, fillText, messageTitle, playbookValues, LINT_RULES } from '../core/playbook.js';
+import { parcelLine, parcelAlerts, FULFILLMENT } from '../core/order-context.js';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { VARIABLES, renderLibrary, renderTemplate, validateTemplate } from '../core/replies.js';
@@ -221,6 +223,8 @@ async function handle(req, res) {
       return send(res, 200, await catalog.sync());
     case 'POST /v1/link':
       return linkOrder(req, res);
+    case 'POST /v1/customer/orders':
+      return customerOrders(req, res);
     case 'POST /v1/unlink': {
       const body = await readJson(req);
       await links.unlink(body.customerName, body.reference);
@@ -286,7 +290,12 @@ async function handle(req, res) {
       // Les noms recus ne servent qu'a retrouver des empreintes : rien n'est ecrit.
       const body = await readJson(req);
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 400) : [];
-      return send(res, 200, { rows: history.followLookup(rows, Date.now()).map(publicLookup), consignes: Boolean(consignes.get()) });
+      const nowMs = Date.now();
+      return send(res, 200, {
+        rows: history.followLookup(rows, nowMs).map((row, index) => publicLookup(row, rows[index]?.name, nowMs)),
+        consignes: Boolean(consignes.get()),
+        whatnotApi: Boolean(catalog.configured),
+      });
     }
     case 'POST /v1/followup/mark': {
       // « Traite », « en attente du responsable (N+1) », ou retour a « a traiter ».
@@ -314,6 +323,10 @@ async function handle(req, res) {
     }
     case 'POST /v1/consignes/case':
       return resumeCase(req, res, current);
+    case 'GET /v1/day':
+      return send(res, 200, await dayView(current));
+    case 'POST /v1/report':
+      return dayReport(req, res, current);
     case 'GET /v1/followup':
       return send(res, 200, { ...followUp(history.all(), Date.now(), { months: Number(url.searchParams.get('months')) || 6 }), unread });
     case 'GET /v1/export': {
@@ -461,21 +474,180 @@ const LLM_CAUSE_LABELS = {
   erreur: 'modèle indisponible',
 };
 
+/**
+ * Commandes dont on SAIT qu'elles sont a ce client, d'apres ce que le relais a
+ * deja en memoire : aucun appel a l'API. Les plus recentes d'abord.
+ * @returns {string[]} identifiants de commande
+ */
+function knownOrderIds(name) {
+  if (!name || (!catalog.configured && catalog.orders.size === 0)) return [];
+  const ids = new Set(catalog.ordersForBuyer(name).map((order) => order.id));
+  for (const id of links.ordersFor(name)) {
+    const order = catalog.find(id);
+    if (order) ids.add(order.id);
+  }
+  for (const id of [...ids]) for (const sibling of catalog.siblings(id)) ids.add(sibling);
+  return [...ids].sort((a, b) => (Date.parse(catalog.find(b)?.createdAt) || 0) - (Date.parse(catalog.find(a)?.createdAt) || 0));
+}
+
+/**
+ * La commande de ce client qui compte aujourd'hui (le colis pas encore
+ * arrive, sinon la plus recente), d'apres le catalogue local.
+ * @returns {{order: object, count: number}|null}
+ */
+function activeOrderFor(name) {
+  const contexts = knownOrderIds(name).map((id) => catalog.contextFor(id)).filter(Boolean);
+  if (!contexts.length) return null;
+  const order = contexts.find((c) => c.fulfillment === FULFILLMENT.PENDING || c.fulfillment === FULFILLMENT.SHIPPED) || contexts[0];
+  return { order, count: contexts.length };
+}
+
+/** Ou en est le colis, pour une ligne de la liste des dossiers ou le rapport. */
+function parcelSummary(active, nowMs) {
+  if (!active) return null;
+  return {
+    reference: active.order.reference,
+    state: active.order.fulfillment,
+    text: parcelLine(active.order, { timeZone: config.timeZone }),
+    alert: parcelAlerts(active.order, nowMs)[0] || '',
+    orders: active.count,
+  };
+}
+
+const parcelFor = (name, nowMs) => parcelSummary(activeOrderFor(name), nowMs);
+
 /** Ce que le navigateur recoit pour une ligne de la liste : jamais l'empreinte entiere. */
-function publicLookup(row) {
+function publicLookup(row, name = '', nowMs = Date.now()) {
   const { threadKey, listKey, ...rest } = row;
   const ref = threadKey ? shortId(threadKey) : '';
   const entry = row.known ? consignes.caseFor(ref) : null;
   const blocked = row.known ? consignes.blockedFor(ref) : null;
+  const customerName = String(name || '').trim();
+  const active = activeOrderFor(customerName);
+  // La reponse preparee, telle qu'elle sera proposee (commande et suivi
+  // reportes) : le salarie voit dans la liste si elle est prete a partir ou
+  // s'il reste un element a completer.
+  const prepared = entry
+    ? fillText(entry.reponse, playbookValues({ thread: { customerName }, order: active?.order || {}, nowMs, timeZone: config.timeZone }))
+    : null;
   return {
     ...rest,
     ref,
     mark: threadKey ? consignes.markOf(threadKey, listKey) : null,
     resume: entry
-      ? { priorite: entry.priorite, sujet: entry.sujet, raison: entry.raison, verification: entry.verification, dernier_message: entry.dernier_message }
+      ? {
+          priorite: entry.priorite,
+          sujet: entry.sujet,
+          raison: entry.raison,
+          verification: entry.verification,
+          dernier_message: entry.dernier_message,
+          apercu: prepared.text.replace(/\s+/g, ' ').slice(0, 170),
+          aCompleter: prepared.missing,
+        }
       : null,
     blocked: blocked ? { commande: blocked.commande, date_limite_whatnot: blocked.date_limite_whatnot, situation: blocked.situation } : null,
+    parcel: parcelSummary(active, nowMs),
   };
+}
+
+/** Dossiers en attente du responsable, avec ce qu'il lui faut pour decider. */
+function pendingForManager(entries, names = {}, nowMs = Date.now()) {
+  // Derniere reponse proposee par conversation : elle sert quand le dossier
+  // ne vient pas du fichier de consignes.
+  const lastDraft = new Map();
+  for (const entry of entries) if (entry.type === 'decision' && entry.replyText) lastDraft.set(entry.threadId, entry);
+  const pending = [];
+  for (const [threadKey, mark] of Object.entries(consignes.marks || {})) {
+    if (mark.state !== 'n1') continue;
+    const ref = shortId(threadKey);
+    const entry = consignes.caseFor(ref);
+    const thread = history.threads.get(threadKey);
+    const lastCustomer = [...(thread?.messages || [])].reverse().find((m) => m.author === 'customer');
+    const draft = lastDraft.get(threadKey);
+    // La reponse telle qu'elle a ete proposee au salarie (commande et suivi
+    // deja reportes) vaut mieux que le texte brut du fichier.
+    const prepared = entry ? fillText(entry.reponse, {}) : null;
+    const reponse = prepared && (!prepared.missing.length || draft?.intent !== 'reprise') ? prepared.text : draft?.replyText || prepared?.text || '';
+    const parcel = names[ref] ? parcelFor(names[ref], nowMs) : null;
+    pending.push({
+      ref,
+      since: mark.at,
+      priorite: entry?.priorite,
+      sujet: entry?.sujet || String(draft?.intentLabel || '').replace(/^À reprendre · /, ''),
+      raison: entry?.raison || '',
+      verification: entry?.verification || '',
+      lastCustomer: lastCustomer?.text || draft?.lastCustomerMessage || '',
+      reponse,
+      colis: parcel?.text || '',
+    });
+  }
+  return pending;
+}
+
+/**
+ * Ou en est la journee : de quoi afficher le parcours quotidien du panneau.
+ * Aucun pseudo, aucune coordonnee : des dates et des compteurs.
+ */
+async function dayView(current) {
+  const nowMs = Date.now();
+  const timeZone = current.timeZone;
+  const today = localDay(nowMs, timeZone);
+  const entries = await readJournal(store.AUDIT_PATH);
+  let historyAt = '';
+  for (const thread of history.all()) if ((thread.harvestedAt || '') > historyAt) historyAt = thread.harvestedAt;
+  const last = (type, test = () => true) => [...entries].reverse().find((entry) => entry.type === type && test(entry))?.at || '';
+  const sentToday = entries.filter(
+    (entry) => entry.type === 'outcome' && (entry.status === 'sent' || entry.status === 'sent_edited') && localDay(entry.at, timeZone) === today,
+  ).length;
+  const summary = consignes.summary();
+  return {
+    today,
+    historyAt,
+    historyToday: Boolean(historyAt) && localDay(historyAt, timeZone) === today,
+    historyThreads: history.all().length,
+    consignes: summary.loaded ? { importedAt: summary.importedAt, version: summary.version, cases: summary.cases } : null,
+    exportAt: last('export', (entry) => entry.what !== 'replies'),
+    reportAt: last('report'),
+    reportToday: localDay(last('report'), timeZone) === today,
+    sentToday,
+    waitingManager: Object.values(consignes.marks || {}).filter((mark) => mark.state === 'n1').length,
+    ready: {
+      whatnotApi: Boolean(catalog.configured),
+      llm: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+    },
+  };
+}
+
+/**
+ * Rapport de la journee pour le responsable.
+ * Corps : { day?, counts?: {todo, resume}, names?: {reference: pseudo} }
+ *
+ * Les pseudos viennent de la liste affichee dans le navigateur : ils servent a
+ * composer le texte renvoye et ne sont ni gardes ni journalises.
+ */
+async function dayReport(req, res, current) {
+  const body = await readJson(req);
+  const nowMs = Date.now();
+  const entries = await readJournal(store.AUDIT_PATH);
+  const names = {};
+  for (const [ref, name] of Object.entries(body.names && typeof body.names === 'object' ? body.names : {}).slice(0, 1000)) {
+    if (/^[0-9a-f]{8}$/.test(ref) && typeof name === 'string') names[ref] = name.slice(0, 60);
+  }
+  const counts = body.counts && typeof body.counts === 'object'
+    ? { todo: Number(body.counts.todo) || 0, resume: Number(body.counts.resume) || 0 }
+    : null;
+  const report = buildReport({
+    entries,
+    nowMs,
+    day: /^\d{4}-\d{2}-\d{2}$/.test(String(body.day || '')) ? body.day : undefined,
+    timeZone: current.timeZone,
+    refOf: (threadId) => (threadId ? shortId(threadId) : ''),
+    pending: pendingForManager(entries, names, nowMs),
+    counts,
+    names,
+  });
+  await store.record({ type: 'report', at: new Date(nowMs).toISOString(), day: report.day, ...report.summary });
+  return send(res, 200, report);
 }
 
 /** Etat des consignes pour les options : resume, et dossiers a reprendre sans pseudo. */
@@ -603,8 +775,15 @@ async function resumeCase(req, res, current) {
 
   const blocked = consignes.blockedFor(entry.conversation);
   const thread = { customerName: String(body.name || ''), messages: [] };
-  const resolution = await resolveSafely({ customerName: thread.customerName, text: '' });
-  const filled = fillText(entry.reponse, {});
+  // Ce que le client a ecrit, lu a l'instant dans la page : on y cherche un
+  // numero de commande. Le texte n'est ni garde ni journalise.
+  const customerText = String(body.text || '').slice(0, 20000);
+  const resolution = await resolveSafely({ customerName: thread.customerName, text: customerText });
+  const order = resolution.order || {};
+  // La reponse a ete ecrite d'apres l'export : les donnees de la commande
+  // (transporteur, etat du suivi) sont celles d'aujourd'hui.
+  const filled = fillText(entry.reponse, playbookValues({ thread, order, nowMs, timeZone: current.timeZone, text: customerText }));
+  const parcel = order.verified ? parcelLine(order, { timeZone: current.timeZone }) : '';
   const decision = {
     action: ACTION.DRAFT,
     intent: 'reprise',
@@ -612,6 +791,7 @@ async function resumeCase(req, res, current) {
     reasons: [
       entry.raison,
       row.unchanged ? null : 'La conversation a bougé depuis la collecte : relire le fil avant d\'envoyer.',
+      parcel ? `Colis vérifié à l'instant auprès de Whatnot : ${parcel}.` : null,
       'Réponse préparée à partir de l\'export : rien n\'est envoyé sans validation.',
     ].filter(Boolean),
     blockedBy: ['mode_brouillon', 'reprise'],
@@ -625,7 +805,7 @@ async function resumeCase(req, res, current) {
       blocked?.date_limite_whatnot ? `Limite Whatnot : ${blocked.date_limite_whatnot}` : null,
       ...filled.missing.map((m) => `À compléter : ${m}`),
     ].filter(Boolean),
-    alerts: [],
+    alerts: order.verified ? parcelAlerts(order, nowMs) : [],
     playbook: { messageId: 'reprise', mode: 'brouillon', source: 'dossier à reprendre', secondary: [] },
     priority: entry.priorite === 1 ? 'high' : 'normal',
   };
@@ -644,7 +824,8 @@ async function resumeCase(req, res, current) {
     ...decision,
     order: orderCard(resolution.order),
     candidates: (resolution.candidates || []).map(orderCard),
-    library: renderPlaybook(playbook, { thread, order: resolution.order, nowMs, timeZone: current.timeZone }),
+    whatnotApi: Boolean(catalog.configured),
+    library: renderPlaybook(playbook, { thread, order: resolution.order, nowMs, timeZone: current.timeZone, text: customerText }),
     lint: LINT_RULES,
     autoSendDelayMs: 0,
   });
@@ -942,8 +1123,71 @@ function orderCard(order) {
     deliveryMode: order.deliveryMode,
     shipByDate: order.shipByDate,
     siblingOrders: order.siblingOrders,
+    otherOrders: Array.isArray(order.otherOrders) ? order.otherOrders.length : 0,
+    parcel: parcelLine(order, { timeZone: config.timeZone }),
+    deliveredAt: order.deliveredAt,
     score: order.score,
   };
+}
+
+/**
+ * Toutes les commandes d'un client, avec leur suivi relu a l'instant.
+ * Corps : { customerName, refresh? }
+ *
+ * Ne renvoie que les commandes dont l'appartenance est etablie (acheteur
+ * identifie par Whatnot, rattachement par un salarie, export) : une commande
+ * simplement citee n'y figure pas.
+ */
+async function customerOrders(req, res) {
+  const body = await readJson(req);
+  const name = String(body.customerName || '').trim();
+  if (!name) return send(res, 400, { error: 'bad_request', message: 'customerName requis' });
+  if (!catalog.configured && catalog.orders.size === 0) {
+    return send(res, 200, { configured: false, orders: [], more: 0 });
+  }
+  const nowMs = Date.now();
+  const sources = new Map();
+  for (const order of catalog.ordersForBuyer(name)) sources.set(order.id, 'buyer');
+  try {
+    for (const id of links.ordersFor(name)) {
+      const order = await catalog.fetch(id);
+      if (order && !sources.has(order.id)) sources.set(order.id, 'link');
+    }
+    for (const row of await orders.lookupAll({ customerName: name })) {
+      const order = row.reference ? await catalog.fetch(row.reference) : null;
+      if (order && !sources.has(order.id)) sources.set(order.id, 'csv');
+    }
+  } catch (err) {
+    return send(res, 502, { error: 'whatnot_unreachable', message: err.message });
+  }
+  for (const [id, source] of [...sources]) {
+    for (const sibling of catalog.siblings(id)) if (!sources.has(sibling)) sources.set(sibling, source);
+  }
+  const ids = [...sources.keys()].sort(
+    (a, b) => (Date.parse(catalog.find(b)?.createdAt) || 0) - (Date.parse(catalog.find(a)?.createdAt) || 0),
+  );
+  // Le suivi de chaque commande coute jusqu'a trois appels : on plafonne.
+  const shown = ids.slice(0, 6);
+  let stale = false;
+  for (const id of shown) {
+    try {
+      await catalog.ensureDetails(id, { force: Boolean(body.refresh) });
+    } catch {
+      // Whatnot ne repond pas : on montre le dernier etat connu, en le disant.
+      stale = true;
+    }
+  }
+  await store.record({ type: 'orders_lookup', at: new Date(nowMs).toISOString(), customerKey: customerKey(name), orders: shown.length });
+  return send(res, 200, {
+    configured: Boolean(catalog.configured),
+    stale,
+    checkedAt: new Date(nowMs).toISOString(),
+    orders: shown.map((id) => {
+      const context = catalog.contextFor(id);
+      return { ...orderCard({ ...context, matchedBy: sources.get(id), verified: true }), alert: parcelAlerts(context, nowMs)[0] || '' };
+    }),
+    more: ids.length - shown.length,
+  });
 }
 
 /**

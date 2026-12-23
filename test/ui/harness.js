@@ -132,6 +132,34 @@ export async function startRelay({ env = {} } = {}) {
   };
 }
 
+/**
+ * Faux API Whatnot (commandes, colis, suivis inventes), pour les essais ou le
+ * relais doit verifier un colis. Renvoie de quoi le brancher sur un relais.
+ */
+export async function startWhatnotApi() {
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(ROOT, 'test/fixtures/mock-server.js')], {
+    env: { ...process.env, MOCK_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('faux API Whatnot muet')), 10000);
+    child.stdout.on('data', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.once('exit', (code) => reject(new Error(`faux API Whatnot arrete (${code})`)));
+  });
+  return {
+    /** Variables a passer a `startRelay({ env })`. */
+    env: { WHATNOT_API_KEY: 'cle-d-essai', WHATNOT_API_BASE_URL: `http://127.0.0.1:${port}/seller-api/rest/v2` },
+    async stop() {
+      child.kill();
+      await new Promise((resolve) => child.once('exit', resolve));
+    },
+  };
+}
+
 /** Sert la maquette de messagerie. */
 export async function startMock() {
   const html = readFileSync(path.join(HERE, 'mock-inbox.html'));

@@ -10,8 +10,28 @@ n'est stocké nulle part.
 
 ---
 
-> **Mode d'emploi illustré pour l'équipe : [`docs/MODE-EMPLOI.pdf`](docs/MODE-EMPLOI.pdf)** — sept pages, captures
+> **Mode d'emploi illustré pour l'équipe : [`docs/MODE-EMPLOI.pdf`](docs/MODE-EMPLOI.pdf)** — captures
 > d'écran à l'appui (pseudos inventés). `npm run manuel` le refait après un changement d'interface.
+
+## La journée type, pour ne rien laisser passer
+
+Le panneau s'ouvre sur **« Ma journée »** : quatre étapes dans l'ordre, la prochaine à
+faire mise en avant, celles qui sont faites cochées.
+
+1. **Mettre l'historique à jour** — la collecte relit les conversations déjà lues (jamais
+   les non lues), pour que le suivi parte de la réalité du jour.
+2. **Répondre aux nouveaux messages** — onglet « À traiter ».
+3. **Reprendre les dossiers préparés** — onglet « À reprendre » : les cas relevés par
+   Claude dans l'historique, avec la réponse déjà écrite, l'état du colis lu chez
+   Whatnot, et **« Envoyer et suivant »** : un clic par dossier, après relecture.
+4. **Envoyer le rapport au responsable (N+1)** — ce qui a été répondu ou classé dans la
+   journée, et les dossiers qui attendent sa décision, chacun avec la réponse proposée.
+   Le texte se copie, ou s'ouvre dans un e-mail prérempli ; **l'outil n'envoie aucun
+   e-mail lui-même**.
+
+Une fois par semaine : exporter l'historique (CSV sans pseudo), le faire analyser par
+Claude, réimporter le fichier de consignes. C'est ce qui alimente l'onglet « À
+reprendre ».
 
 ## Ce que fait l'outil, concrètement
 
@@ -82,7 +102,7 @@ exactement la même politique, sans logique dupliquée.
 | `extension/` | Extension Chrome MV3 (aucune étape de build). |
 | `agent/` | Runner Playwright autonome, **optionnel**. |
 | `scripts/` | Outils en ligne de commande : calibrage des seuils, diagnostic de l'API, analyse de l'historique. |
-| `test/` | 279 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
+| `test/` | 311 tests, dont un par garde-fou et un faux serveur Whatnot. `npm test` |
 
 ---
 
@@ -137,9 +157,21 @@ Whatnot expose désormais une API vendeur. Le relais s'en sert pour savoir, à t
 moment, **ce que contient une commande, où en est son colis et quel est son numéro
 de suivi**.
 
-Créez une clé dans le tableau de bord développeur de Whatnot en ne cochant **que les
-droits de lecture**, puis passez-la par une variable d'environnement — jamais dans un
-fichier du projet, `.env` compris :
+**Sous Windows, le plus simple : double-cliquez `Configurer-cle-Whatnot.bat`.** La clé
+se colle dans la fenêtre (elle ne s'affiche pas), elle est essayée en lecture auprès de
+Whatnot — le script dit si les commandes sont lisibles et si Whatnot indique l'acheteur
+— puis rangée dans les variables d'environnement de votre session Windows (`setx`),
+jamais dans le dossier de l'outil. Relancez ensuite `Demarrer-SAV`.
+
+**Un autre logiciel utilise déjà l'API ?** Créez une **nouvelle** clé (« Generate new
+token » dans l'onglet « Personal access tokens » du tableau de bord développeur) : les
+clés coexistent, chacune avec son nom et ses droits. N'utilisez pas « Regenerate » sur
+la clé existante : cela la remplace, et le logiciel qui s'en sert s'arrête aussitôt. Le
+quota d'appels peut être commun au compte : le relais se limite à **une requête par
+seconde** (`WHATNOT_API_PER_SECOND` pour changer), quand Whatnot en annonce deux.
+
+À la main : créez une clé en ne cochant **que les droits de lecture**, puis passez-la par
+une variable d'environnement — jamais dans un fichier du projet, `.env` compris :
 
 ```bash
 export WHATNOT_API_KEY=...
@@ -673,11 +705,27 @@ fréquentes. Ce sont des avertissements : la décision reste à la personne qui 
 
 ### Les dossiers à reprendre
 
-Ils apparaissent en tête de l'onglet **Dossiers** du panneau (voir ci-dessous), avec le
-pseudo retrouvé en direct, le sujet, la raison, **ce qu'il faut vérifier** et la date
-limite Whatnot. Un clic sur le dossier ouvre la conversation et place la réponse du
-fichier en brouillon. Rien n'est envoyé en masse, ni sans validation : un dossier a pu
-bouger depuis l'export, et le panneau le signale quand c'est le cas.
+Ils ont leur onglet dans le panneau, **« À reprendre »**, triés par priorité, avec le
+pseudo retrouvé en direct, le sujet, la raison, **ce qu'il faut vérifier**, la date
+limite Whatnot et un aperçu de la réponse (« Réponse prête » ou « À compléter : … »).
+Un clic sur le dossier ouvre la conversation et place la réponse du fichier en
+brouillon ; **« Envoyer et suivant »** l'envoie et ouvre le dossier d'après. Rien n'est
+envoyé en masse, ni sans validation : un dossier a pu bouger depuis l'export, et le
+panneau le signale quand c'est le cas.
+
+**Le colis est vérifié à l'ouverture**, quand la clé Whatnot est installée et que la
+commande du client est connue : état et numéro de suivi sont relus chez Whatnot, reportés
+dans la réponse (`{etat_suivi}`, `{transporteur}`…), et une alerte s'affiche si la
+réalité contredit le texte préparé (colis déjà livré, commande annulée, colis en point
+relais, date limite de dépôt dépassée). La commande est connue quand Whatnot indique
+l'acheteur, quand le client cite son numéro dans la conversation, ou après un
+rattachement d'un clic dans le panneau — fait une fois, retenu ensuite (sous forme
+d'empreinte, sans le pseudo). Le fichier de consignes, lui, ne peut pas porter ce lien :
+l'export qu'analyse Claude ne contient ni pseudo ni numéro de commande.
+
+Dans la réponse, **« Voir ses commandes »** liste d'un clic les commandes rattachées à ce
+client (six au plus), avec l'état de chaque colis relu à l'instant chez Whatnot et le
+numéro de suivi à copier.
 
 Les références du fichier sont celles de **votre** historique : elles ne se retrouvent
 que sur un poste dont le relais a collecté ces conversations.
@@ -960,7 +1008,10 @@ sur `127.0.0.1` et n'accepte en CORS que l'origine de l'extension.
 | `POST /v1/followup/lookup` | état de lignes de la liste lues en direct (rien n'est écrit) : suivi, marque, dossier à reprendre |
 | `POST /v1/followup/mark` | marque une conversation `traite`, `n1` ou `a_traiter` (`{name, key, state}`) |
 | `GET /v1/consignes` · `POST /v1/consignes` · `POST /v1/consignes/reset` | consignes de la boutique : état, import (`{content}`), retrait |
-| `POST /v1/consignes/case` | prépare en brouillon la réponse d'un dossier à reprendre (`{name, key}`) |
+| `POST /v1/consignes/case` | prépare en brouillon la réponse d'un dossier à reprendre (`{name, key, text}`), colis vérifié chez Whatnot si la commande est connue |
+| `POST /v1/customer/orders` | commandes rattachées à un client et état de leurs colis (`{customerName, refresh}`) ; `refresh` relit le suivi chez Whatnot |
+| `GET /v1/day` | où en est la journée : historique, consignes, réponses envoyées, dossiers chez le responsable, rapport fait ou non |
+| `POST /v1/report` | texte du rapport au responsable (`{day?, counts, names}`) ; les pseudos fournis par le panneau servent à composer le texte et ne sont pas enregistrés |
 | `GET /v1/followup` | suivi des dossiers : en attente de la boutique, du client, à vérifier, répondus, clos |
 | `GET /v1/export?what=conversations\|replies` | export CSV de l'historique ou du journal des réponses |
 | `POST /v1/history/known` | pour des lignes de la liste des conversations : déjà collectées ou non, et date du dernier message |
@@ -1044,7 +1095,7 @@ relais et relancez le lanceur, cliquez la flèche ⟳ de l'extension dans
 ## Tests
 
 ```bash
-npm test         # 297 tests du moteur et du relais, ~2 s, aucun appel réseau
+npm test         # 311 tests du moteur et du relais, ~2 s, aucun appel réseau
 npm run test:ui  # essais de l'interface dans un vrai navigateur, ~3 min
 ```
 
@@ -1062,13 +1113,17 @@ Si vous modifiez `core/`, ces tests sont votre filet.
 service worker de l'extension et les vrais scripts du panneau dans Chromium, sur une
 maquette de la messagerie (`test/ui/mock-inbox.html`, 70 conversations inventées, liste
 virtualisée comme sur Whatnot). Il demande Playwright (`npm install playwright`, puis
-`npx playwright install chromium`) et se saute de lui-même s'il est absent. Douze
+`npx playwright install chromium`) et se saute de lui-même s'il est absent. Quatorze
 scénarios rejouent les gestes d'un salarié et vérifient ce qui s'affiche, ce qui part
 chez le client et ce qui est écrit sur le disque :
 
 - relais arrêté, jeton manquant, jeton faux, page qui n'est pas la messagerie ;
-- parcours complet : dossiers → ouvrir → envoyer → dossier suivant, sans ouvrir de
+- parcours complet : dossiers → ouvrir → « Envoyer et suivant », sans ouvrir de
   conversation pendant la lecture de la liste, sans pseudo sur le disque ;
+- « Ma journée » : les quatre étapes, puis le rapport au responsable, avec et sans
+  pseudos, tracé en chiffres seulement ;
+- « À reprendre » avec un faux API Whatnot : colis sur la ligne, réponse complétée avec
+  le suivi réel, commandes du client relues d'un clic, un clic par dossier ;
 - texte à trous ou vide, formules à éviter, triple clic sur « Envoyer » ;
 - changement de conversation juste avant l'envoi : rien ne part chez le mauvais client ;
 - relais lent : une analyse qui revient en retard ne s'affiche pas chez un autre client ;

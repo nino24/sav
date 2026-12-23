@@ -429,12 +429,19 @@
     const condNote = h('div', { class: 'sav-cond-note' });
     condNote.hidden = true;
 
-    const sendButton = h('button', { class: 'sav-btn sav-btn-primary sav-btn-wide', text: 'Envoyer' });
-    const send = () => {
+    // Dans une file de dossiers, le bouton principal envoie puis ouvre le
+    // suivant : un clic par dossier une fois la reponse relue.
+    const chain = Boolean(nav?.hasNext) && decision.action !== 'auto_send';
+    const sendButton = h('button', { class: 'sav-btn sav-btn-primary sav-btn-wide', text: chain ? 'Envoyer et suivant' : 'Envoyer' });
+    sendButton.dataset.label = sendButton.textContent;
+    const send = (options) => {
       if (sendButton.disabled) return;
-      handlers.onSend?.(els.textarea.value, current.original, current.id);
+      handlers.onSend?.(els.textarea.value, current.original, current.id, options);
     };
-    sendButton.addEventListener('click', send);
+    sendButton.addEventListener('click', () => send({ thenNext: chain }));
+    const sendOnly = chain
+      ? h('button', { class: 'sav-btn', text: 'Envoyer', title: 'Envoyer et rester sur ce dossier', onclick: () => send({ thenNext: false }) })
+      : null;
 
     const refresh = () => {
       const value = els.textarea.value;
@@ -447,6 +454,7 @@
       // Un texte vide ou a trous ne part pas : le bouton le dit avant le clic.
       const blocked = !value.trim() || gaps.length > 0;
       sendButton.disabled = blocked;
+      if (sendOnly) sendOnly.disabled = blocked;
       sendButton.title = !value.trim() ? 'Aucun texte à envoyer' : gaps.length ? 'Complétez d\'abord les éléments entre crochets' : '';
     };
     els.textarea.addEventListener('input', refresh);
@@ -519,6 +527,7 @@
       nodes.push(
         h('div', { class: 'sav-actions' }, [
           sendButton,
+          sendOnly,
           h('button', {
             class: 'sav-btn',
             text: 'Copier',
@@ -554,7 +563,7 @@
     }
     const primary = els.panes.reponse.querySelector('.sav-btn-primary');
     if (primary && sending) primary.textContent = 'Envoi…';
-    if (primary && !sending && primary.textContent === 'Envoi…') primary.textContent = 'Envoyer';
+    if (primary && !sending && primary.textContent === 'Envoi…') primary.textContent = primary.dataset.label || 'Envoyer';
   }
 
   /**
@@ -783,11 +792,140 @@
   }
 
   const FOLLOW_TABS = [
-    ['todo', 'À traiter'],
-    ['n1', 'Responsable'],
-    ['done', 'Traités'],
+    ['todo', 'À traiter', 'Conversations qui attendent une réponse'],
+    ['resume', 'À reprendre', 'Dossiers préparés par Claude à partir de votre historique : la réponse est déjà écrite'],
+    ['n1', 'N+1', 'En attente de la décision du responsable'],
+    ['done', 'Traités', 'Dossiers classés'],
   ];
   let followTab = 'todo';
+  // Accueil du volet : le parcours de la journee. Les listes s'ouvrent depuis lui.
+  let followHome = true;
+
+  /** « aujourd'hui à 09:12 », « hier », « il y a 3 jours », « jamais ». */
+  function when(iso) {
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return 'jamais';
+    const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const days = Math.round((startOfDay(new Date()) - startOfDay(new Date(ms))) / 86400000);
+    const time = new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (days <= 0) return `aujourd'hui à ${time}`;
+    if (days === 1) return `hier à ${time}`;
+    return `il y a ${days} jours`;
+  }
+
+  /**
+   * « Ma journée » : les etapes a faire chaque jour, dans l'ordre, avec ce
+   * qu'il reste a chacune. La premiere etape non faite est mise en avant.
+   */
+  function dayHome(r, view, handlers) {
+    const d = r.day || {};
+    const groups = r.groups;
+    const openList = (tab) => () => {
+      followHome = false;
+      followTab = tab;
+      renderFollowUp(view, handlers);
+    };
+    const urgent = groups.resume.filter((item) => item.resume.priorite === 1).length;
+    const count = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+
+    const steps = [
+      {
+        key: 'historique',
+        done: Boolean(d.historyToday),
+        title: 'Mettre à jour l\'historique',
+        text: d.historyAt
+          ? `Dernière mise à jour : ${when(d.historyAt)}.${r.unknown ? ` ${count(r.unknown, 'conversation a', 'conversations ont')} bougé depuis.` : ''}`
+          : 'Pas encore fait sur ce poste. Les conversations non lues ne sont jamais ouvertes.',
+        button: d.historyToday ? 'Refaire' : 'Mettre à jour',
+        onclick: handlers.onHistory,
+      },
+      {
+        key: 'todo',
+        done: groups.todo.length === 0,
+        title: 'Répondre aux nouveaux messages',
+        text: groups.todo.length ? `${count(groups.todo.length, 'conversation attend', 'conversations attendent')} une réponse.` : 'Aucune conversation en attente.',
+        button: 'Ouvrir',
+        onclick: openList('todo'),
+      },
+      r.consignes || groups.resume.length
+        ? {
+            key: 'resume',
+            done: groups.resume.length === 0,
+            title: 'Reprendre les dossiers préparés',
+            text: groups.resume.length
+              ? `${count(groups.resume.length, 'dossier', 'dossiers')} avec la réponse déjà écrite${urgent ? `, dont ${count(urgent, 'urgent', 'urgents')}` : ''}.`
+              : r.missingList?.length
+                ? `Aucun dans la liste lue (${r.missingList.length} non retrouvés).`
+                : 'Tous les dossiers préparés sont classés.',
+            button: 'Ouvrir',
+            onclick: openList('resume'),
+          }
+        : {
+            key: 'resume',
+            done: false,
+            optional: true,
+            title: 'Reprendre les dossiers préparés',
+            text: 'Aucun fichier de consignes chargé : importez celui que Claude a préparé à partir de votre historique.',
+            button: 'Importer',
+            onclick: handlers.onOptions,
+          },
+      {
+        key: 'rapport',
+        done: Boolean(d.reportToday),
+        title: 'Envoyer le rapport au responsable',
+        text: `${count(d.sentToday || 0, 'réponse envoyée', 'réponses envoyées')} aujourd'hui · ${count(groups.n1.length, 'dossier attend', 'dossiers attendent')} sa décision.${d.reportToday ? ` Rapport préparé ${when(d.reportAt)}.` : ''}`,
+        button: d.reportToday ? 'Revoir' : 'Préparer',
+        onclick: handlers.onReport,
+      },
+    ];
+    const next = steps.find((step) => !step.done && !step.optional);
+
+    const nodes = [
+      h('div', { class: 'sav-day-title' }, [
+        h('span', { text: 'Ma journée' }),
+        h('span', { class: 'sav-muted', text: new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) }),
+      ]),
+      h(
+        'ol',
+        { class: 'sav-day' },
+        steps.map((step, index) =>
+          h('li', { class: `sav-step${step.done ? ' sav-step-done' : ''}${step === next ? ' sav-step-next' : ''}`, 'data-step': step.key }, [
+            h('span', { class: 'sav-step-n', text: step.done ? '✓' : String(index + 1) }),
+            h('div', { class: 'sav-step-body' }, [
+              h('div', { class: 'sav-step-title', text: step.title }),
+              h('div', { class: 'sav-step-text', text: step.text }),
+            ]),
+            h('button', { class: `sav-btn sav-btn-small${step === next ? ' sav-btn-primary' : ''}`, text: step.button, onclick: step.onclick }),
+          ]),
+        ),
+      ),
+      next ? null : h('div', { class: 'sav-card sav-card-ok', text: 'Journée à jour : tout est traité et le rapport est prêt. 🎉' }),
+      h('div', { class: 'sav-day-week' }, [
+        h('div', { class: 'sav-step-body' }, [
+          h('div', { class: 'sav-step-title', text: 'Une fois par semaine : faire analyser l\'historique par Claude' }),
+          h('div', {
+            class: 'sav-step-text',
+            text: `Dernier export : ${when(d.exportAt)} · consignes importées : ${d.consignes ? when(d.consignes.importedAt) : 'jamais'}.`,
+          }),
+        ]),
+        h('button', { class: 'sav-btn sav-btn-small', text: 'Exporter', title: 'Ouvrir les options : export CSV puis import du fichier de Claude', onclick: handlers.onOptions }),
+      ]),
+      h('div', { class: 'sav-foot' }, [
+        h('span', {}, [
+          h('button', { class: 'sav-link', text: `Chez le responsable (${groups.n1.length})`, onclick: openList('n1') }),
+          h('span', { text: ' · ' }),
+          h('button', { class: 'sav-link', text: `Traités (${groups.done.length})`, onclick: openList('done') }),
+        ]),
+        h('button', { class: 'sav-btn sav-btn-small', text: 'Actualiser', onclick: handlers.onRefresh }),
+      ]),
+    ];
+    return nodes;
+  }
+
+  /** Revient a « Ma journée » au prochain affichage du volet. */
+  function showHome() {
+    followHome = true;
+  }
 
   /** Ou en est le dossier. L'anciennete est deja affichee a droite du nom. */
   function followLine(item) {
@@ -808,7 +946,7 @@
     const small = (text, mark, title) =>
       h('button', { class: 'sav-btn sav-btn-small', text, title, onclick: stop(() => handlers.onMark(item, mark)) });
     const actions = [];
-    if (tab === 'todo' || tab === 'waiting') actions.push(small('Traité', 'traite', 'Classer sans répondre'), small('N+1', 'n1', 'À faire valider par le responsable'));
+    if (tab === 'todo' || tab === 'resume' || tab === 'waiting') actions.push(small('Traité', 'traite', 'Classer sans répondre'), small('N+1', 'n1', 'À faire valider par le responsable'));
     else if (tab === 'n1') actions.push(small('Traité', 'traite'), small('À traiter', 'a_traiter', 'Remettre dans les dossiers à traiter'));
     else actions.push(small('À traiter', 'a_traiter', 'Remettre dans les dossiers à traiter'));
 
@@ -825,11 +963,34 @@
       ]),
     ];
     if (item.resume?.raison) lines.push(h('span', { class: 'sav-follow-state', text: item.resume.raison }));
+    // Etat du colis, lu chez Whatnot : visible sans ouvrir le dossier.
+    if (item.parcel?.text) {
+      lines.push(
+        h('span', { class: 'sav-follow-parcel' }, [
+          h('span', { class: `sav-state sav-state-${item.parcel.state || 'unknown'}`, text: 'Colis' }),
+          h('span', { text: item.parcel.text }),
+        ]),
+      );
+      if (item.parcel.alert) lines.push(h('span', { class: 'sav-follow-check', text: item.parcel.alert }));
+    }
     if (item.resume?.verification) lines.push(h('span', { class: 'sav-follow-check', text: `À vérifier : ${item.resume.verification}` }));
     if (item.blocked?.date_limite_whatnot) {
       lines.push(h('span', { class: 'sav-follow-check', text: `Limite Whatnot : ${item.blocked.date_limite_whatnot}` }));
     }
     if (item.mark?.stale) lines.push(h('span', { class: 'sav-follow-check', text: 'Le client a réécrit depuis' }));
+    if (tab === 'resume') {
+      if (item.kind === 'unread') lines.push(h('span', { class: 'sav-follow-check', text: 'Le client a réécrit depuis l\'export : relisez avant d\'envoyer' }));
+      const gaps = item.resume.aCompleter || [];
+      lines.push(
+        h('span', { class: 'sav-follow-reply' }, [
+          h('span', {
+            class: `sav-reply-tag${gaps.length ? ' sav-reply-tag-gap' : ''}`,
+            text: gaps.length ? `À compléter : ${gaps.join(', ')}` : 'Réponse prête',
+          }),
+          h('span', { class: 'sav-reply-preview', text: item.resume.apercu || '' }),
+        ]),
+      );
+    }
 
     const cold = tab !== 'done' && (item.resume?.priorite === 1 || item.days > 7);
     return h(
@@ -854,7 +1015,7 @@
    * @param {object} view
    * @param {'running'|'done'|'unavailable'} view.phase
    * @param {number} [view.seen]
-   * @param {object} [view.result] { groups: {todo, n1, done, waiting}, seen, reason, unknown, missingCases }
+   * @param {object} [view.result] { groups: {todo, resume, n1, done, waiting}, seen, reason, unknown, missingList, consignes, whatnotApi }
    * @param {object} handlers onStop, onRefresh, onOpen, onMark, onHistory
    * @param {{activate?: boolean}} [options] `activate: false` met a jour sans changer de volet
    */
@@ -881,15 +1042,35 @@
     } else {
       const r = view.result;
       const groups = r.groups;
-      setTodoCount(groups.todo.length);
+      setTodoCount(groups.todo.length + groups.resume.length);
+      // L'onglet « À reprendre » n'existe que si un fichier de consignes est charge.
+      const hasCases = Boolean(r.consignes || groups.resume.length || r.missingList?.length);
+      const tabs = FOLLOW_TABS.filter(([key]) => key !== 'resume' || hasCases);
+      if (followTab === 'resume' && !hasCases) followTab = 'todo';
+      if (followHome) {
+        pane.replaceChildren(...dayHome(r, view, handlers).filter(Boolean));
+        if (activate) expand();
+        return;
+      }
+      nodes.push(
+        h('button', {
+          class: 'sav-link sav-home-link',
+          text: '← Ma journée',
+          onclick: () => {
+            followHome = true;
+            renderFollowUp(view, handlers);
+          },
+        }),
+      );
 
       nodes.push(
         h(
           'div',
           { class: 'sav-tabs' },
-          FOLLOW_TABS.map(([key, label]) =>
+          tabs.map(([key, label, title]) =>
             h('button', {
               class: `sav-tab${followTab === key ? ' sav-tab-on' : ''}`,
+              title,
               text: `${label} (${groups[key].length})`,
               onclick: () => {
                 followTab = key;
@@ -904,16 +1085,29 @@
       const limit = 80;
       if (!list.length) {
         const EMPTY = {
-          todo: 'Rien à traiter pour l\'instant. 🎉',
+          todo: groups.resume.length
+            ? `Aucune nouvelle conversation en attente. ${groups.resume.length} dossier(s) à reprendre dans l'onglet voisin.`
+            : 'Rien à traiter pour l\'instant. 🎉',
+          resume: r.missingList?.length
+            ? 'Aucun dossier à reprendre n\'a été retrouvé dans la liste des conversations.'
+            : 'Aucun dossier à reprendre : tout est classé. 🎉',
           n1: 'Aucun dossier en attente du responsable.',
           done: 'Aucun dossier marqué traité.',
         };
         nodes.push(h('div', { class: 'sav-card', text: EMPTY[followTab] }));
       } else {
-        if (followTab === 'todo' && list.length > 1) {
+        if (followTab === 'resume') {
+          nodes.push(
+            h('div', { class: 'sav-resume-head' }, [
+              h('span', { text: 'Dossiers repérés dans votre historique. La réponse est déjà écrite : ouvrez, relisez, envoyez.' }),
+              h('button', { class: 'sav-btn sav-btn-primary sav-btn-small', text: 'Commencer', title: 'Ouvrir le premier dossier', onclick: () => handlers.onOpen(list[0]) }),
+            ]),
+          );
+        }
+        if ((followTab === 'todo' || followTab === 'resume') && list.length > 1) {
           nodes.push(
             h('div', { class: 'sav-foot sav-sort' }, [
-              h('span', { text: 'Cliquez un dossier pour l\'ouvrir.' }),
+              h('span', { text: followTab === 'resume' ? 'Les plus urgents (P1) en premier.' : 'Cliquez un dossier pour l\'ouvrir.' }),
               h('button', {
                 class: 'sav-link',
                 title: 'Changer l\'ordre de la liste',
@@ -925,6 +1119,29 @@
         }
         nodes.push(h('ul', { class: 'sav-follow' }, list.slice(0, limit).map((item) => followItem(item, followTab, handlers))));
         if (list.length > limit) nodes.push(h('p', { class: 'sav-muted sav-small', text: `… et ${list.length - limit} autres.` }));
+      }
+      if (followTab === 'resume' && r.missingList?.length) {
+        nodes.push(
+          h('details', { class: 'sav-follow-more' }, [
+            h('summary', { text: `Non retrouvés dans la liste Whatnot (${r.missingList.length})` }),
+            h('p', {
+              class: 'sav-muted sav-small',
+              text: 'Conversation trop ancienne pour la liste lue, ou historique collecté sur un autre poste. Leur réponse reste visible dans les options, onglet Consignes.',
+            }),
+            h('ul', { class: 'sav-missing' }, r.missingList.slice(0, 60).map((c) => h('li', {}, [
+              h('span', { class: `sav-pill sav-pill-p${c.priorite}`, text: `P${c.priorite}` }),
+              h('span', { text: c.sujet || `Dossier ${c.ref}` }),
+            ]))),
+          ]),
+        );
+      }
+      if (followTab === 'resume' && list.length && r.whatnotApi === false) {
+        nodes.push(
+          h('div', { class: 'sav-foot' }, [
+            h('span', { text: 'État des colis non vérifié : la clé Whatnot n\'est pas installée sur ce poste.' }),
+            h('button', { class: 'sav-link', text: 'Comment faire', onclick: handlers.onOptions }),
+          ]),
+        );
       }
       if (followTab === 'todo' && groups.waiting.length) {
         nodes.push(
@@ -947,15 +1164,84 @@
               h('button', { class: 'sav-link', text: 'Mettre à jour', onclick: handlers.onHistory }),
             ])
           : null,
-        r.missingCases
-          ? h('div', { class: 'sav-foot' }, [
-              h('span', { text: `${r.missingCases} dossier(s) de vos consignes n'ont pas été retrouvés dans la liste (trop anciens, ou pas encore collectés sur ce poste).` }),
-            ])
-          : null,
       );
     }
     pane.replaceChildren(...nodes.filter(Boolean));
     if (activate) expand();
+  }
+
+  // ------------------------------------------------- rapport au responsable
+
+  /**
+   * Rapport de la journee, pret a partir par e-mail. L'outil n'envoie rien :
+   * le salarie copie le texte ou ouvre sa messagerie.
+   * @param {object} view { phase: 'loading'|'done'|'error', text, subject, summary, withNames, email, error }
+   * @param {object} handlers onBack, onNames
+   */
+  function renderDayReport(view, handlers = {}) {
+    const pane = show('dossiers');
+    const back = h('button', { class: 'sav-link sav-home-link', text: '← Ma journée', onclick: handlers.onBack });
+    const title = h('div', { class: 'sav-title', text: 'Rapport au responsable' });
+    if (view.phase === 'loading') {
+      pane.replaceChildren(back, title, h('p', { class: 'sav-muted', text: 'Préparation du rapport…' }));
+      return;
+    }
+    if (view.phase === 'error') {
+      pane.replaceChildren(back, title, h('div', { class: 'sav-card', text: `Rapport indisponible : ${view.error}` }));
+      return;
+    }
+    const s = view.summary;
+    const area = h('textarea', { class: 'sav-textarea sav-report', rows: '17', spellcheck: 'false' });
+    area.value = view.text;
+    const names = h('input', { type: 'checkbox', id: 'sav-report-names' });
+    names.checked = view.withNames;
+    names.addEventListener('change', () => handlers.onNames?.(names.checked));
+
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(area.value);
+        return true;
+      } catch {
+        area.select();
+        return false;
+      }
+    };
+    pane.replaceChildren(
+      back,
+      title,
+      h('p', {
+        class: 'sav-muted sav-small',
+        text: `${s.sent} réponse(s) envoyée(s), ${s.classified} classé(s) sans réponse, ${s.waiting} dossier(s) à décider. Vous pouvez compléter le texte avant de l'envoyer.`,
+      }),
+      area,
+      h('label', { class: 'sav-report-names', for: 'sav-report-names' }, [names, h('span', { text: 'Nommer les clients par leur pseudo Whatnot' })]),
+      h('div', { class: 'sav-actions' }, [
+        h('button', {
+          class: 'sav-btn sav-btn-primary sav-btn-wide',
+          text: 'Copier le rapport',
+          onclick: async () => flash((await copy()) ? 'Rapport copié : collez-le dans votre e-mail' : 'Texte sélectionné : Ctrl+C pour le copier'),
+        }),
+        h('button', {
+          class: 'sav-btn',
+          text: 'Ouvrir un e-mail',
+          title: view.email ? `À : ${view.email}` : 'Adresse du responsable : à régler dans les options',
+          onclick: async () => {
+            // Un lien « mailto » trop long est coupe par certaines messageries :
+            // au-dela, le texte est copie et il reste a le coller.
+            const head = `mailto:${encodeURIComponent(view.email || '')}?subject=${encodeURIComponent(view.subject)}`;
+            const full = `${head}&body=${encodeURIComponent(area.value)}`;
+            if (full.length <= 1900) window.open(full, '_self');
+            else {
+              const copied = await copy();
+              window.open(`${head}&body=${encodeURIComponent('(Collez ici le rapport : Ctrl+V)')}`, '_self');
+              flash(copied ? 'Rapport copié : collez-le dans l\'e-mail (Ctrl+V)' : 'Copiez le texte puis collez-le dans l\'e-mail');
+            }
+          },
+        }),
+      ]),
+      h('p', { class: 'sav-muted sav-small', text: 'L\'outil n\'envoie aucun e-mail : c\'est vous qui l\'envoyez. Le rapport n\'est pas enregistré.' }),
+    );
+    expand();
   }
 
   // ------------------------------------------------------------ historique
@@ -1117,6 +1403,65 @@
     reference: 'numéro cité par le client',
   };
 
+  /** Numero de suivi, a copier d'un clic pour le coller dans une reponse. */
+  function copyTracking(order) {
+    if (!order.trackingNumber) return null;
+    return h('button', {
+      class: 'sav-link sav-order-copy',
+      text: 'Copier le suivi',
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(order.trackingNumber);
+          flash('Numéro de suivi copié');
+        } catch {
+          flash(`Suivi : ${order.trackingNumber}`);
+        }
+      },
+    });
+  }
+
+  /**
+   * Toutes les commandes du client, relues chez Whatnot au clic.
+   * @param {HTMLElement} wrap bloc ou afficher la liste
+   * @param {object} handlers onOrders
+   */
+  async function showCustomerOrders(wrap, button, handlers) {
+    button.disabled = true;
+    button.textContent = 'Lecture chez Whatnot…';
+    const data = (await handlers.onOrders?.({ refresh: true })) || { error: 'indisponible' };
+    const nodes = [];
+    if (data.error) nodes.push(h('div', { class: 'sav-ko sav-order-origin', text: `Lecture impossible : ${data.error}` }));
+    else if (!data.orders.length) {
+      nodes.push(h('div', { class: 'sav-muted sav-order-origin', text: 'Aucune commande rattachée à ce client pour l\'instant.' }));
+    } else {
+      const time = new Date(data.checkedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      nodes.push(
+        h('div', { class: 'sav-title', text: `Commandes du client (${data.orders.length + (data.more || 0)})` }),
+        ...data.orders.map((order) =>
+          h('div', { class: 'sav-order-entry' }, [
+            orderCard(order),
+            order.parcel ? h('div', { class: 'sav-order-line sav-order-parcel', text: order.parcel }) : null,
+            order.alert ? h('div', { class: 'sav-follow-check', text: order.alert }) : null,
+            copyTracking(order),
+          ]),
+        ),
+        data.more ? h('div', { class: 'sav-muted sav-order-origin', text: `… et ${data.more} commande(s) plus ancienne(s).` }) : null,
+        h('div', {
+          class: 'sav-muted sav-order-origin',
+          text: data.stale ? 'Whatnot ne répond pas : dernier état connu.' : `Suivi relu chez Whatnot à ${time}.`,
+        }),
+      );
+    }
+    // La liste relue remplace la fiche affichee jusque-la.
+    if (!data.error && data.orders.length) {
+      for (const el of wrap.querySelectorAll(':scope > .sav-order, :scope > .sav-order-parcel, :scope > .sav-order-origin, :scope > .sav-order-tools > .sav-order-copy')) el.hidden = true;
+    }
+    wrap.querySelector('.sav-order-live')?.remove();
+    wrap.appendChild(h('div', { class: 'sav-order-live' }, nodes.filter(Boolean)));
+    button.disabled = false;
+    button.textContent = 'Actualiser le suivi';
+  }
+
   /** Fiche d'une commande : ce qu'elle contient, ou elle en est, son suivi. */
   function orderCard(order, { compact = false } = {}) {
     const lines = [];
@@ -1167,9 +1512,27 @@
   function renderOrderBlock(decision, handlers) {
     const wrap = h('div', { class: 'sav-order-block' });
     const order = decision.order;
+    // Un clic : toutes les commandes du client, suivi relu a l'instant.
+    const ordersButton = (label) => {
+      const button = h('button', { class: 'sav-btn sav-btn-small', text: label });
+      button.addEventListener('click', () => showCustomerOrders(wrap, button, handlers));
+      return h('div', { class: 'sav-order-tools' }, [button]);
+    };
+
+    if (!order && decision.whatnotApi === false && !(decision.candidates || []).length) {
+      // Sans cle Whatnot sur ce poste, rien ne peut etre verifie : on le dit.
+      wrap.appendChild(
+        h('div', { class: 'sav-order-off' }, [
+          h('span', { text: 'Colis non vérifié : le suivi Whatnot n\'est pas branché sur ce poste.' }),
+          handlers.onOptions ? h('button', { class: 'sav-link', text: 'Comment faire', onclick: handlers.onOptions }) : null,
+        ]),
+      );
+      return wrap;
+    }
 
     if (order) {
       wrap.appendChild(orderCard(order));
+      if (order.parcel) wrap.appendChild(h('div', { class: 'sav-order-line sav-order-parcel', text: order.parcel }));
       const origin = MATCH_LABELS[order.matchedBy];
       if (order.verified === false) {
         // Le numero vient du client : c'est au salarie de confirmer que la
@@ -1192,6 +1555,12 @@
         wrap.appendChild(
           h('div', { class: 'sav-ko sav-order-origin', text: 'Ce client a plusieurs colis en cours.' }),
         );
+      }
+      if (order.verified !== false && handlers.onOrders) {
+        const tools = ordersButton(order.otherOrders > 0 ? `Voir ses ${order.otherOrders + 1} commandes` : 'Actualiser le suivi');
+        const copy = copyTracking(order);
+        if (copy) tools.appendChild(copy);
+        wrap.appendChild(tools);
       }
       return wrap;
     }
@@ -1264,6 +1633,8 @@
     renderCalibration,
     renderHarvest,
     renderFollowUp,
+    renderDayReport,
+    showHome,
     renderReport,
     setSending,
     startCountdown,

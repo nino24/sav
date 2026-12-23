@@ -217,3 +217,70 @@ export function buildOrderContext({ order, items = [], shipments = [], siblingOr
 
   return context;
 }
+
+// ------------------------------------------------------- etat lisible du colis
+
+function shortDay(iso, timeZone) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  return new Intl.DateTimeFormat('fr-FR', { timeZone, day: 'numeric', month: 'long' }).format(new Date(ms));
+}
+
+/**
+ * Ou en est le colis, en une ligne pour un salarie : « Livré le 14 décembre
+ * (Colissimo) », « En route · Mondial Relay 123456 », « Pas encore expédié ».
+ * Chaine vide si la commande n'est pas connue.
+ *
+ * @param {object} order contexte produit par `buildOrderContext`
+ * @param {{timeZone?: string}} [options]
+ */
+export function parcelLine(order = {}, { timeZone = 'Europe/Paris' } = {}) {
+  if (!order?.reference) return '';
+  if (order.fulfillment === FULFILLMENT.CANCELLED) return 'Commande annulée';
+  if (order.multipleShipments) return 'Commande répartie sur plusieurs colis';
+  const status = String(order.shipmentStatus || '');
+  const tracking = [order.carrier, order.trackingNumber].filter(Boolean).join(' ');
+  const withTracking = (text) => (tracking ? `${text} · ${tracking}` : text);
+
+  if (order.fulfillment === FULFILLMENT.DELIVERED) {
+    const when = shortDay(order.deliveredAt, timeZone);
+    return withTracking(when ? `Livré le ${when}` : 'Livré');
+  }
+  if (/return/i.test(status)) return withTracking('En retour vers la boutique');
+  if (/available|pick_?up_ready|ready_for/i.test(status)) return withTracking('Disponible au point de retrait');
+  if (/out_for/i.test(status)) return withTracking('En cours de livraison');
+  if (/transit/i.test(status)) return withTracking('En route');
+  if (order.fulfillment === FULFILLMENT.SHIPPED) {
+    return withTracking(order.departed ? 'Expédié' : 'Étiquette créée, pas encore pris en charge');
+  }
+  if (/label|created/i.test(status)) return withTracking('Étiquette créée, pas encore pris en charge');
+  return order.shipByDate ? `Pas encore expédié · à déposer avant ${order.shipByDate}` : 'Pas encore expédié';
+}
+
+/**
+ * Ce que l'etat du colis oblige a regarder avant d'envoyer une reponse
+ * preparee a l'avance : elle a pu etre ecrite quand le colis etait ailleurs.
+ *
+ * @param {object} order contexte produit par `buildOrderContext`
+ * @param {number} nowMs
+ * @returns {string[]}
+ */
+export function parcelAlerts(order = {}, nowMs = Date.now()) {
+  if (!order?.reference) return [];
+  const status = String(order.shipmentStatus || '');
+  if (order.fulfillment === FULFILLMENT.CANCELLED) {
+    return ['Whatnot indique cette commande comme annulée : vérifiez que la réponse préparée est encore juste.'];
+  }
+  if (order.fulfillment === FULFILLMENT.DELIVERED) {
+    return ['Whatnot indique ce colis comme livré : vérifiez que la réponse préparée est encore juste.'];
+  }
+  if (/return/i.test(status)) return ['Le colis est en retour vers la boutique : adaptez la réponse.'];
+  if (/available|pick_?up_ready|ready_for/i.test(status)) {
+    return ['Le colis attend au point de retrait : le client doit aller le chercher avant son renvoi.'];
+  }
+  const due = Date.parse(order.shipByDateIso);
+  if (order.fulfillment === FULFILLMENT.PENDING && Number.isFinite(due) && due < nowMs) {
+    return ['La date limite de dépôt de ce colis est dépassée et il n\'est pas parti.'];
+  }
+  return [];
+}

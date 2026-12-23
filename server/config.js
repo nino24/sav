@@ -237,6 +237,9 @@ export function whatnotEnv(env = process.env) {
     authHeader: env.WHATNOT_API_AUTH_HEADER || undefined,
     // Chaine vide = jeton envoye nu, sans prefixe « Bearer ».
     authScheme: env.WHATNOT_API_AUTH_SCHEME ?? undefined,
+    // Une requete par seconde par defaut : Whatnot en annonce deux, et un
+    // autre logiciel du meme compte peut puiser dans le meme quota.
+    perSecond: clamp(env.WHATNOT_API_PER_SECOND || NaN, 0.2, 10, 1),
     paths,
   };
 }

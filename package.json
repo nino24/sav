@@ -1,6 +1,6 @@
 {
   "name": "sav-whatnot",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "description": "Assistant SAV pour boutique Whatnot : triage, reponses automatiques sous garde-fous, journal d'audit.",
@@ -16,6 +16,7 @@
     "whatnot:mock": "node test/fixtures/mock-server.js",
     "history:analyze": "node scripts/history-analyze.js",
     "cle": "node scripts/configurer-cle.js",
+    "cle:whatnot": "node scripts/configurer-cle-whatnot.js",
     "history:export": "node scripts/history-export.js",
     "test:ui": "node test/ui/battery.js",
     "manuel": "node test/ui/manual.js"

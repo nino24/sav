@@ -12,6 +12,8 @@ const DEFAULT_SETTINGS = {
   relayUrl: 'http://127.0.0.1:8787',
   token: '',
   autoTriage: true,
+  // Adresse du responsable (N+1), pour pre-remplir l'e-mail du rapport.
+  managerEmail: '',
   selectors: {},
   outgoingSignature: null,
 };
@@ -100,6 +102,9 @@ const HANDLERS = {
   consignesImport: (payload) => relay('/v1/consignes', { method: 'POST', body: payload }),
   consignesReset: () => relay('/v1/consignes/reset', { method: 'POST', body: {} }),
   consignesCase: (payload) => relay('/v1/consignes/case', { method: 'POST', body: payload }),
+  customerOrders: (payload) => relay('/v1/customer/orders', { method: 'POST', body: payload }),
+  day: () => relay('/v1/day'),
+  report: (payload) => relay('/v1/report', { method: 'POST', body: payload }),
   exportCsv: (payload) => relay(`/v1/export?what=${payload?.what === 'replies' ? 'replies' : 'conversations'}`),
   proposals: () => relay('/v1/replies/proposals'),
   dismissProposal: (payload) => relay('/v1/replies/proposals/dismiss', { method: 'POST', body: payload }),

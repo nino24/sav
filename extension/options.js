@@ -149,7 +149,7 @@ async function loadChecklist() {
       'Commandes Whatnot',
       ready.whatnotApi
         ? 'Clé présente (lecture seule) : commande, état du colis et numéro de suivi sont lus automatiquement.'
-        : 'Clé absente côté relais : pas d\'état de colis ni de numéro de suivi automatiques. Les réponses restent à compléter à la main.',
+        : 'Clé absente sur ce poste : pas d\'état de colis ni de numéro de suivi automatiques. Pour la brancher : double-cliquez « Configurer-cle-Whatnot » dans le dossier de l\'outil (une nouvelle clé, en lecture seule ; ne régénérez pas celle d\'un autre logiciel), puis relancez « Demarrer-SAV ».',
     );
     add(
       ready.llm ? 'ok' : 'warn',
@@ -200,12 +200,14 @@ async function init() {
   $('relayUrl').value = settings.relayUrl || 'http://127.0.0.1:8787';
   $('token').value = settings.token || '';
   $('autoTriage').checked = settings.autoTriage !== false;
+  $('managerEmail').value = settings.managerEmail || '';
 
   const saveSettings = () =>
     send('setSettings', {
       relayUrl: $('relayUrl').value.trim(),
       token: $('token').value.trim(),
       autoTriage: $('autoTriage').checked,
+      managerEmail: $('managerEmail').value.trim(),
     });
 
   // Enregistrer ou tester : dans les deux cas on enregistre ce qui est saisi,

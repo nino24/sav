@@ -306,8 +306,10 @@ export class Catalog {
    * Complete une commande juste avant de s'en servir : articles manquants,
    * colis inconnus, et suivi rafraichi si le colis est encore en route.
    * Cout : 0 requete dans le cas courant, 3 au pire.
+   * @param {string} orderId
+   * @param {{force?: boolean}} [options] `force` relit le suivi meme s'il vient de l'etre
    */
-  async ensureDetails(orderId) {
+  async ensureDetails(orderId, { force = false } = {}) {
     const order = this.orders.get(orderId);
     if (!order || !this.configured) return order;
 
@@ -331,7 +333,8 @@ export class Catalog {
     for (const shipmentId of order.shipmentIds) {
       const shipment = this.shipments.get(shipmentId);
       const terminal = shipment && /deliver|cancel/i.test(shipment.status);
-      const stale = !shipment || this.now() - (shipment.syncedAt || 0) > this.freshMs;
+      // `force` : un salarie vient de demander l'etat a l'instant.
+      const stale = force || !shipment || this.now() - (shipment.syncedAt || 0) > this.freshMs;
       if (!shipment || (!terminal && stale)) {
         try {
           const updated = this.upsertShipment(await this.client.getShipment(shipmentId));

@@ -66,7 +66,7 @@ ou à l'assistant, qui rédige le fichier.
 | `mode_global` | non | `brouillon` (défaut) | tant que cette valeur est `brouillon`, rien ne part seul |
 | `defauts_connus` | non | liste de mots ou d'expressions courtes | un client qui se plaint d'un de ces produits reçoit `prod_defaut_connu` |
 | `messages` | **oui** | liste, 400 au plus | les messages types |
-| `clients_a_reprendre` | non | liste | dossiers à rouvrir, affichés en tête de l'onglet « Dossiers » |
+| `clients_a_reprendre` | non | liste | dossiers à rouvrir, affichés dans l'onglet « À reprendre » du panneau |
 | `colis_bloques…` | non | liste | toute clé qui **commence par** `colis_bloques` est lue (`colis_bloques_novembre`, `colis_bloques_decembre`…) |
 
 Toute autre clé est ignorée.
@@ -175,11 +175,27 @@ variables : c'est à cela que l'outil le reconnaît.
 | `sujet` | non | 200 caractères |
 | `raison` | non | pourquoi le dossier est à reprendre, 400 caractères |
 | `verification` | non | ce qu'il faut contrôler **avant** d'envoyer, 300 caractères |
-| `reponse` | non | réponse préparée, 3 000 caractères ; pas de `{variables}`, seulement `[JOUR]`, `[HEURE]`, `[DATE]` |
+| `reponse` | non | réponse préparée, 3 000 caractères. `[JOUR]`, `[HEURE]`, `[DATE]` pour ce que le salarié doit compléter ; les `{variables}` du colis sont acceptées (voir ci-dessous) |
 
 Un dossier dont la référence n'a pas cette forme est écarté. Les références viennent de
 l'historique d'un poste : elles ne se retrouvent que sur un poste dont le relais a
 collecté ces conversations.
+
+**Faire vérifier le colis au moment de l'envoi.** L'export ne contient ni pseudo ni numéro
+de commande : celui qui rédige les réponses ne peut pas savoir où en est le colis. Le
+panneau, lui, le relit chez Whatnot à l'ouverture du dossier (clé installée et commande
+du client connue). Une réponse qui dépend du colis s'écrit donc avec les variables du
+tableau plus haut, par exemple :
+
+```json
+"reponse": "Bonjour, désolé pour l'attente. J'ai vérifié : ton colis est {etat_suivi}. S'il ne bouge pas d'ici [DATE], reviens vers moi."
+```
+
+`{etat_suivi}`, `{transporteur}`, `{date_livraison}`, `{numero_commande}`,
+`{date_limite_whatnot}` sont remplacées par les valeurs lues à l'instant. Si la commande
+n'est pas connue, elles apparaissent en `[… ?]` et la réponse ne peut pas partir tant que
+le salarié ne les a pas complétées. Dans tous les cas, une alerte s'affiche quand le
+suivi contredit le texte (colis livré, commande annulée, colis en point relais).
 
 ## Un colis bloqué (`colis_bloques…[]`)
 
